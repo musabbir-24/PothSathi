@@ -1,0 +1,6 @@
+{
+  "name": "পথসাথী (PothSathi)",
+  "description": "বাংলা সেফটি — লাইভ গুগল ম্যাপ বিপদ ট্র্যাকার, এক-ট্যাপ রিপোর্ট, নিরাপদ রুট ও জরুরি SMS অ্যালার্ট",
+  "requestFramePermissions": ["camera", "microphone", "geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

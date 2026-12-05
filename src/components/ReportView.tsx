@@ -26,12 +26,14 @@ import type { HazardCategory, HazardPin, TrackedReport } from '../types/pothsath
 import { ApiSlotCard } from './ApiSlotCard';
 
 interface ReportViewProps {
+  defaultPhone?: string;
   onReportCreated: (hazard: HazardPin, report: TrackedReport) => void;
   onTrackReport: (reportId: string) => void;
   onAnnounce: (msg: string) => void;
 }
 
 export function ReportView({
+  defaultPhone,
   onReportCreated,
   onTrackReport,
   onAnnounce,
@@ -69,8 +71,9 @@ export function ReportView({
   const voiceTimerRef = useRef<number | null>(null);
 
   // Phone + OTP + Submit
-  const [phone, setPhone] = useState('01912345678');
+  const [phone, setPhone] = useState(defaultPhone || '01912345678');
   const [otp, setOtp] = useState('');
+  const [otpReferenceNo, setOtpReferenceNo] = useState('');
   const [otpHintBn, setOtpHintBn] = useState<string | null>(null);
   const [sendingOtp, setSendingOtp] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -263,18 +266,17 @@ export function ReportView({
       setVoiceStatusBn('রেকর্ডিং চলছে... বাংলায় বলুন');
       onAnnounce('মাইক্রোফোন চালু হয়েছে, এখন কথা বলুন');
 
+      let elapsed = 0;
       voiceTimerRef.current = window.setInterval(() => {
-        setVoiceSeconds((prev) => {
-          if (prev + 1 >= session.maxDurationSec) {
-            if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-              mediaRecorderRef.current.stop();
-            }
-            stopVoiceStream();
-            setIsRecordingVoice(false);
-            return session.maxDurationSec;
+        elapsed += 1;
+        setVoiceSeconds(elapsed);
+        if (elapsed >= session.maxDurationSec) {
+          if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+            mediaRecorderRef.current.stop();
           }
-          return prev + 1;
-        });
+          stopVoiceStream();
+          setIsRecordingVoice(false);
+        }
       }, 1000);
 
       // Optional Bangla Web Speech live transcription
@@ -322,11 +324,19 @@ export function ReportView({
     setSendingOtp(true);
     const res = await requestSmsOtp(phone);
     setSendingOtp(false);
-    setOtpHintBn(res.dispatch.messageBn);
-    if (!otp) {
+    if (!res.ok) {
+      setOtpHintBn(res.error || 'OTP পাঠানো যায়নি।');
+      return;
+    }
+    if (res.referenceNo) {
+      setOtpReferenceNo(res.referenceNo);
+    }
+    const msg = res.dispatch?.messageBn || 'OTP পাঠানো হয়েছে।';
+    setOtpHintBn(msg);
+    if (!otp && res.demoOtp) {
       setOtp(res.demoOtp);
     }
-    onAnnounce(res.dispatch.messageBn);
+    onAnnounce(msg);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -344,14 +354,20 @@ export function ReportView({
       descriptionBn,
       phone,
       otp: otp || '4821',
+      referenceNo: otpReferenceNo || undefined,
       photoUrl: photoPreview,
       voiceNoteAttached: Boolean(voiceAudioUrl),
     });
     setSubmitting(false);
+    if (!res.ok || !res.hazard || !res.report) {
+      setOtpHintBn(res.error || 'রিপোর্ট পাঠানো যায়নি। OTP যাচাই করুন।');
+      return;
+    }
     onReportCreated(res.hazard, res.report);
+    const msg = res.dispatch?.messageBn || `${res.report.id} সফলভাবে পাঠানো হয়েছে।`;
     setSubmitBanner({
       reportId: res.report.id,
-      messageBn: res.dispatch.messageBn,
+      messageBn: msg,
     });
     onAnnounce(`${res.report.id} সফলভাবে পাঠানো হয়েছে`);
   };
@@ -590,7 +606,7 @@ export function ReportView({
               id="report-otp"
               type="text"
               inputMode="numeric"
-              maxLength={4}
+              maxLength={6}
               value={otp}
               onChange={(e) => setOtp(e.target.value)}
               placeholder="OTP: _ _ _ _"

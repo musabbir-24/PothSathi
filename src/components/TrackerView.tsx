@@ -9,6 +9,7 @@ interface TrackerViewProps {
   activeReportId: string;
   onSelectReportId: (id: string) => void;
   onUpdateReport: (updated: TrackedReport) => void;
+  userPhone?: string;
   onAnnounce: (msg: string) => void;
 }
 
@@ -17,6 +18,7 @@ export function TrackerView({
   activeReportId,
   onSelectReportId,
   onUpdateReport,
+  userPhone,
   onAnnounce,
 }: TrackerViewProps) {
   const [searchInput, setSearchInput] = useState(activeReportId);
@@ -44,7 +46,7 @@ export function TrackerView({
   const handleConfirm = async (action: 'fixed' | 'reopen') => {
     if (!report) return;
     setSubmittingAction(true);
-    const res = await confirmReportStatus(report.id, action);
+    const res = await confirmReportStatus(report.id, action, userPhone);
     setSubmittingAction(false);
 
     const updatedTimeline = report.timeline.map((step) => {

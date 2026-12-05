@@ -6,11 +6,14 @@
 import { useEffect, useState } from 'react';
 import { AppHeader } from './components/AppHeader';
 import { BottomNav } from './components/BottomNav';
+import { LoginView } from './components/LoginView';
 import { MapView } from './components/MapView';
 import { ReportView } from './components/ReportView';
 import { RouteView } from './components/RouteView';
+import { SplashIntro } from './components/SplashIntro';
 import { TrackAlertsHub } from './components/TrackAlertsHub';
 import {
+  AREA_PRESETS,
   INITIAL_HAZARDS,
   INITIAL_REPORTS,
   INITIAL_SENSOR,
@@ -20,13 +23,18 @@ import type {
   AppTab,
   HazardPin,
   SensorTelemetry,
+  SubscriptionStatus,
   TrackAlertsSubTab,
   TrackedReport,
+  UserSession,
 } from './types/pothsathi';
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<AppTab>('map');
+  const [showIntro, setShowIntro] = useState<boolean>(true);
+  const [activeTab, setActiveTab] = useState<AppTab>('login');
   const [trackSubTab, setTrackSubTab] = useState<TrackAlertsSubTab>('tracker');
+  const [loginStep, setLoginStep] = useState<1 | 2>(1);
+  const [currentUser, setCurrentUser] = useState<UserSession | null>(null);
   const [selectedAreaId, setSelectedAreaId] = useState<string>('mirpur-10');
 
   const [hazards, setHazards] = useState<HazardPin[]>(INITIAL_HAZARDS);
@@ -54,6 +62,14 @@ export default function App() {
     }
   }, [a11yLarge, routeA11yMode]);
 
+  // 1-second logo intro on launch, then land on login page
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setShowIntro(false);
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, []);
+
   // Listen for Google Maps Platform quota events
   useEffect(() => {
     const onQuota = () => setQuotaExceeded(true);
@@ -61,14 +77,28 @@ export default function App() {
     return () => window.removeEventListener('gmp-quota-exceeded', onQuota);
   }, []);
 
-  // Load initial sensor/map feed from backend API slot
+  // Load initial sensor/map feed & any USSD/SMS-reported hazards from backend API slot
   useEffect(() => {
     void fetchMapLayers().then((res) => {
       if (res.sensor) {
         setSensor(res.sensor);
       }
-      if (res.hazards && res.hazards.length > 0) {
-        setHazards(res.hazards);
+      if (res.telecomRecords && res.telecomRecords.length > 0) {
+        const extraHazards = res.telecomRecords.map((r) => r.hazard);
+        setHazards((prev) => {
+          const existingIds = new Set(prev.map((h) => h.reportId));
+          const fresh = extraHazards.filter((h) => !existingIds.has(h.reportId));
+          return [...fresh, ...prev];
+        });
+        setReports((prev) => {
+          const next = { ...prev };
+          res.telecomRecords?.forEach((r) => {
+            if (!next[r.report.id]) {
+              next[r.report.id] = r.report;
+            }
+          });
+          return next;
+        });
       }
     });
   }, []);
@@ -94,6 +124,36 @@ export default function App() {
   const handleUpdateReport = (updated: TrackedReport) => {
     setReports((prev) => ({ ...prev, [updated.id]: updated }));
   };
+
+  const handleSubscriptionChange = (status: SubscriptionStatus) => {
+    setCurrentUser((prev) => (prev ? { ...prev, subscriptionStatus: status } : prev));
+  };
+
+  const handleLoginSuccess = (user: UserSession) => {
+    setCurrentUser(user);
+    const matchedArea = AREA_PRESETS.find((a) => a.labelBn === user.homeArea);
+    if (matchedArea) {
+      setSelectedAreaId(matchedArea.id);
+    }
+  };
+
+  const handleBackFromLogin = () => {
+    if (!currentUser && loginStep === 2) {
+      setLoginStep(1);
+    } else {
+      setActiveTab('map');
+    }
+  };
+
+  const toggleA11y = () => {
+    const next = !a11yLarge;
+    setA11yLarge(next);
+    announce(next ? 'বড় লেখা চালু করা হয়েছে' : 'স্বাভাবিক লেখা চালু করা হয়েছে');
+  };
+
+  if (showIntro) {
+    return <SplashIntro />;
+  }
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-slate-900">
@@ -131,22 +191,24 @@ export default function App() {
       <AppHeader
         activeTab={activeTab}
         trackSubTab={trackSubTab}
+        loginStep={loginStep}
         selectedAreaId={selectedAreaId}
         onSelectArea={(id) => {
           setSelectedAreaId(id);
           announce('এলাকা পরিবর্তন করা হয়েছে');
         }}
         onBackToMap={() => setActiveTab('map')}
-        onSelectTab={(tab) => setActiveTab(tab)}
-        a11yLarge={a11yLarge}
-        onToggleA11yLarge={() => {
-          setA11yLarge((prev) => {
-            const next = !prev;
-            announce(next ? 'বড় লেখা চালু করা হয়েছে' : 'স্বাভাবিক লেখা চালু করা হয়েছে');
-            return next;
-          });
+        onBackFromLogin={handleBackFromLogin}
+        onSelectTab={(tab) => {
+          if (tab === 'login' && !currentUser) {
+            setLoginStep(1);
+          }
+          setActiveTab(tab);
         }}
+        a11yLarge={a11yLarge}
+        onToggleA11yLarge={toggleA11y}
         activeReportId={activeReportId}
+        currentUser={currentUser}
       />
 
       <main
@@ -169,6 +231,7 @@ export default function App() {
 
         {activeTab === 'report' && (
           <ReportView
+            defaultPhone={currentUser?.phone}
             onReportCreated={handleReportCreated}
             onTrackReport={handleTrackReport}
             onAnnounce={announce}
@@ -179,17 +242,16 @@ export default function App() {
           <RouteView
             accessibilityMode={routeA11yMode}
             onToggleAccessibilityMode={() => {
-              setRouteA11yMode((prev) => {
-                const next = !prev;
-                announce(
-                  next
-                    ? 'সহজ পাঠ ও ধাপ-মুক্ত রুট মোড চালু হয়েছে'
-                    : 'সহজ পাঠ মোড বন্ধ করা হয়েছে'
-                );
-                return next;
-              });
+              const next = !routeA11yMode;
+              setRouteA11yMode(next);
+              announce(
+                next
+                  ? 'সহজ পাঠ ও ধাপ-মুক্ত রুট মোড চালু হয়েছে'
+                  : 'সহজ পাঠ মোড বন্ধ করা হয়েছে'
+              );
             }}
             quotaExceeded={quotaExceeded}
+            currentUser={currentUser}
             onAnnounce={announce}
           />
         )}
@@ -202,12 +264,32 @@ export default function App() {
             activeReportId={activeReportId}
             onSelectReportId={setActiveReportId}
             onUpdateReport={handleUpdateReport}
+            currentUser={currentUser}
+            onSubscriptionChange={handleSubscriptionChange}
+            onUssdReportCreated={handleReportCreated}
+            onAnnounce={announce}
+          />
+        )}
+
+        {activeTab === 'login' && (
+          <LoginView
+            step={loginStep}
+            onChangeStep={setLoginStep}
+            currentUser={currentUser}
+            onLoginSuccess={handleLoginSuccess}
+            onLogout={() => setCurrentUser(null)}
+            onReturnToMap={() => setActiveTab('map')}
+            a11yLarge={a11yLarge}
+            onToggleA11yLarge={toggleA11y}
             onAnnounce={announce}
           />
         )}
       </main>
 
-      <BottomNav activeTab={activeTab} onSelectTab={setActiveTab} />
+      <BottomNav
+        activeTab={activeTab === 'login' ? 'map' : activeTab}
+        onSelectTab={setActiveTab}
+      />
     </div>
   );
 }

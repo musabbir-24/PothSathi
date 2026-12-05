@@ -1,5 +1,22 @@
-export type AppTab = 'map' | 'report' | 'route' | 'track-alerts';
+export type AppTab = 'map' | 'report' | 'route' | 'track-alerts' | 'login';
 export type TrackAlertsSubTab = 'tracker' | 'alerts';
+
+export type SubscriptionStatus =
+  | 'INITIAL'
+  | 'REG_PENDING'
+  | 'TRIAL'
+  | 'REGISTERED'
+  | 'UNREGISTERED'
+  | 'TEMPORARY_BLOCKED';
+
+export interface UserSession {
+  phone: string;
+  name: string;
+  homeArea: string;
+  wardSmsConsent: boolean;
+  subscriptionStatus?: SubscriptionStatus;
+  token: string;
+}
 
 export type HazardCategory =
   | 'broken_footpath'
@@ -30,6 +47,7 @@ export interface HazardPin {
   descriptionBn?: string;
   photoUrl?: string;
   voiceNoteAttached?: boolean;
+  channel?: 'web' | 'ussd' | 'sms';
 }
 
 export interface SensorTelemetry {
@@ -88,6 +106,11 @@ export interface MediaSessionResponse {
 
 export interface ApiDispatchStatus {
   mode: 'live-gateway' | 'netlify-ready-stub';
+  service?: 'otp' | 'sms' | 'ussd' | 'subscription' | 'caas';
+  statusCode?: string;
+  statusDetail?: string;
+  requestId?: string;
+  referenceNo?: string;
   messageBn: string;
   timestamp: string;
 }

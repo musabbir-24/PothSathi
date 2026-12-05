@@ -119,11 +119,9 @@ export function MapView({
     hazards[0];
 
   const toggleLayer = (layer: MapLayerKey, labelBn: string) => {
-    setActiveLayers((prev) => {
-      const next = { ...prev, [layer]: !prev[layer] };
-      onAnnounce(`${labelBn} লেয়ার ${next[layer] ? 'চালু' : 'বন্ধ'} করা হয়েছে`);
-      return next;
-    });
+    const nextValue = !activeLayers[layer];
+    setActiveLayers((prev) => ({ ...prev, [layer]: !prev[layer] }));
+    onAnnounce(`${labelBn} লেয়ার ${nextValue ? 'চালু' : 'বন্ধ'} করা হয়েছে`);
   };
 
   const handleCenterOnMe = () => {

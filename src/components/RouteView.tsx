@@ -16,14 +16,15 @@ import {
   INITIAL_SAFE_ROUTES,
   MIRPUR_10_CENTER,
 } from '../data/initialData';
-import { fetchSafeRoutes, unlockCaasLiveEta } from '../services/pothsathiApi';
-import type { SafeRouteOption } from '../types/pothsathi';
+import { fetchSafeRoutes, initiateCaasLiveEta, verifyCaasLiveEtaOtp } from '../services/pothsathiApi';
+import type { SafeRouteOption, UserSession } from '../types/pothsathi';
 import { ApiSlotCard } from './ApiSlotCard';
 
 interface RouteViewProps {
   accessibilityMode: boolean;
   onToggleAccessibilityMode: () => void;
   quotaExceeded: boolean;
+  currentUser: UserSession | null;
   onAnnounce: (msg: string) => void;
 }
 
@@ -72,6 +73,7 @@ export function RouteView({
   accessibilityMode,
   onToggleAccessibilityMode,
   quotaExceeded,
+  currentUser,
   onAnnounce,
 }: RouteViewProps) {
   const [originText, setOriginText] = useState('মিরপুর-১০ (বর্তমান অবস্থান)');
@@ -80,14 +82,30 @@ export function RouteView({
   const [selectedRouteId, setSelectedRouteId] = useState<'bus' | 'rickshaw' | 'walk'>(
     'bus'
   );
+  const [caasOpen, setCaasOpen] = useState(false);
+  const [caasPhone, setCaasPhone] = useState(currentUser?.phone || '01912345678');
+  const [caasRefNo, setCaasRefNo] = useState('');
+  const [caasOtp, setCaasOtp] = useState('');
+  const [caasStep, setCaasStep] = useState<'idle' | 'otp' | 'unlocked'>('idle');
   const [caasLoading, setCaasLoading] = useState(false);
+  const [caasHintBn, setCaasHintBn] = useState<string | null>(null);
   const [caasResultBn, setCaasResultBn] = useState<string | null>(null);
   const [speaking, setSpeaking] = useState(false);
+
+  const isPremium =
+    currentUser?.subscriptionStatus === 'REGISTERED' ||
+    currentUser?.subscriptionStatus === 'TRIAL';
 
   const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined;
   const hasValidKey = Boolean(
     apiKey && apiKey.trim().length > 8 && !apiKey.includes('MY_GOOGLE_MAPS')
   );
+
+  useEffect(() => {
+    if (currentUser?.phone) {
+      setCaasPhone(currentUser.phone);
+    }
+  }, [currentUser?.phone]);
 
   useEffect(() => {
     void fetchSafeRoutes(originText, destinationText).then((res) => {
@@ -107,10 +125,75 @@ export function RouteView({
   };
 
   const handleUnlockCaas = async () => {
+    if (isPremium) {
+      setCaasStep('unlocked');
+      setCaasResultBn(
+        'বাস নং ৩৬ (মিরপুর-১০ → ফার্মগেট): ৩ মিনিটে মিরপুর-১০ স্টপে পৌঁছাবে · প্রিমিয়াম সদস্য হিসেবে ফ্রি আনলক!'
+      );
+      onAnnounce('প্রিমিয়াম সদস্য হিসেবে লাইভ বাস ETA ফ্রি আনলক হয়েছে');
+      return;
+    }
+
+    if (!caasOpen) {
+      setCaasOpen(true);
+      setCaasHintBn(null);
+      return;
+    }
+
     setCaasLoading(true);
-    const res = await unlockCaasLiveEta('019XXXXXXXX');
+    setCaasHintBn(null);
+    const res = await initiateCaasLiveEta(caasPhone);
     setCaasLoading(false);
-    setCaasResultBn(res.etaSummaryBn);
+
+    if (!res.ok) {
+      setCaasHintBn(res.dispatch.messageBn);
+      return;
+    }
+
+    if (!res.requiresOtp && res.etaSummaryBn) {
+      setCaasStep('unlocked');
+      setCaasOpen(false);
+      setCaasResultBn(res.etaSummaryBn);
+      onAnnounce(res.dispatch.messageBn);
+      return;
+    }
+
+    setCaasRefNo(res.referenceNo || '');
+    setCaasStep('otp');
+    setCaasHintBn(res.dispatch.messageBn);
+    if (res.previewOtpHint && !caasOtp) {
+      setCaasOtp(res.previewOtpHint);
+    }
+    onAnnounce(res.dispatch.messageBn);
+  };
+
+  const handleVerifyCaasOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!caasRefNo || !/^\d{4,8}$/.test(caasOtp.trim())) {
+      setCaasHintBn('অনুগ্রহ করে ৪-৬ ডিজিটের CaaS OTP কোড লিখুন।');
+      return;
+    }
+
+    setCaasLoading(true);
+    const res = await verifyCaasLiveEtaOtp({
+      phone: caasPhone,
+      referenceNo: caasRefNo,
+      otp: caasOtp.trim(),
+    });
+    setCaasLoading(false);
+
+    if (!res.ok) {
+      setCaasHintBn(res.dispatch.messageBn);
+      return;
+    }
+
+    setCaasStep('unlocked');
+    setCaasOpen(false);
+    setCaasHintBn(null);
+    setCaasResultBn(
+      res.etaSummaryBn ||
+        'বাস নং ৩৬ (মিরপুর-১০ → ফার্মগেট): ৩ মিনিটে মিরপুর-১০ স্টপে পৌঁছাবে।'
+    );
     onAnnounce(res.dispatch.messageBn);
   };
 
@@ -297,34 +380,99 @@ export function RouteView({
           </div>
         </section>
 
-        {/* Optional CaaS Card matching Figma */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#F59E0B] bg-[#FFFBEB] p-3.5">
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-bold text-[#92400E]">
-              লাইভ বাস ETA ও বিস্তারিত সেফ রুট (ঐচ্ছিক)
-            </p>
-            <p className="mt-0.5 text-xs text-[#B45309]">
-              BDT ২.০০ · মোবাইল ব্যালেন্স চার্জ (CaaS API পরে যুক্ত হবে)
-            </p>
-            {caasResultBn && (
-              <p className="mt-2 rounded-xl bg-white/90 px-3 py-2 text-xs font-semibold text-[#0F766E]">
-                {caasResultBn}
+        {/* Optional CaaS Card matching Figma + 2-Step AppLink CaaS OTP Flow */}
+        <div className="rounded-2xl border border-[#F59E0B] bg-[#FFFBEB] p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-bold text-[#92400E]">
+                লাইভ বাস ETA ও বিস্তারিত সেফ রুট (ঐচ্ছিক)
               </p>
-            )}
+              <p className="mt-0.5 text-xs text-[#B45309]">
+                {isPremium
+                  ? 'প্রিমিয়াম মেম্বার (৫ টাকা/সপ্তাহ) · লাইভ বাস ETA ফ্রি আনলক'
+                  : 'BDT ২.০০ · মোবাইল ব্যালেন্স চার্জ (AppLink CaaS)'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleUnlockCaas}
+              disabled={caasLoading}
+              className="min-h-[42px] shrink-0 rounded-xl bg-[#D97706] px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-[#B45309] disabled:opacity-60"
+            >
+              {caasLoading
+                ? 'লোড হচ্ছে...'
+                : caasStep === 'unlocked'
+                  ? 'আপডেট দেখুন'
+                  : 'দেখুন'}
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={handleUnlockCaas}
-            disabled={caasLoading}
-            className="min-h-[42px] shrink-0 rounded-xl bg-[#D97706] px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-[#B45309]"
-          >
-            {caasLoading ? 'লোড হচ্ছে...' : 'দেখুন'}
-          </button>
+
+          {caasOpen && !isPremium && caasStep !== 'unlocked' && (
+            <div className="mt-3 space-y-2.5 rounded-xl border border-amber-200 bg-white/95 p-3">
+              {caasStep === 'idle' ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <label htmlFor="caas-phone-input" className="sr-only">
+                    মোবাইল ব্যালেন্স নম্বর
+                  </label>
+                  <input
+                    id="caas-phone-input"
+                    type="tel"
+                    inputMode="tel"
+                    value={caasPhone}
+                    onChange={(e) => setCaasPhone(e.target.value)}
+                    placeholder="01912345678"
+                    className="font-mono-nums min-h-[40px] min-w-[150px] flex-1 rounded-xl border border-amber-200 bg-amber-50/40 px-3 text-xs font-bold text-slate-900"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleUnlockCaas}
+                    disabled={caasLoading}
+                    className="min-h-[40px] rounded-xl bg-[#D97706] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#B45309] disabled:opacity-60"
+                  >
+                    {caasLoading ? 'প্রক্রিয়াধীন...' : 'BDT ২.০০ চার্জ শুরু করুন'}
+                  </button>
+                </div>
+              ) : (
+                <form onSubmit={handleVerifyCaasOtp} className="flex flex-wrap items-center gap-2">
+                  <label htmlFor="caas-otp-input" className="sr-only">
+                    CaaS OTP কোড
+                  </label>
+                  <input
+                    id="caas-otp-input"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={caasOtp}
+                    onChange={(e) => setCaasOtp(e.target.value)}
+                    placeholder="CaaS OTP কোড"
+                    className="font-mono-nums min-h-[40px] w-36 rounded-xl border border-amber-300 bg-white px-3 text-center text-xs font-bold text-slate-900"
+                  />
+                  <button
+                    type="submit"
+                    disabled={caasLoading}
+                    className="min-h-[40px] rounded-xl bg-[#0F766E] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#0D5F58] disabled:opacity-60"
+                  >
+                    {caasLoading ? 'যাচাই হচ্ছে...' : 'যাচাই করে আনলক করুন'}
+                  </button>
+                </form>
+              )}
+
+              {caasHintBn && (
+                <p className="text-xs font-semibold text-[#92400E]">{caasHintBn}</p>
+              )}
+            </div>
+          )}
+
+          {caasResultBn && (
+            <p className="mt-2.5 rounded-xl bg-white/95 px-3 py-2 text-xs font-semibold text-[#0F766E]">
+              {caasResultBn}
+            </p>
+          )}
         </div>
 
         <ApiSlotCard
           endpointTitle="API SLOT · GET /routes/safe & CaaS Balance/Debit"
-          subtitleBn="রুট স্কোরিং ও CaaS পে-পার-ইউজ ব্যাকএন্ড API-এর জন্য ফাঁকা জায়গা"
+          subtitleBn="রুট স্কোরিং ও CaaS পে-পার-ইউজ (BDT ২.০০ OTP চার্জিং) ব্যাকএন্ড API"
         />
       </div>
 

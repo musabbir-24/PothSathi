@@ -1,4 +1,10 @@
-import type { TrackAlertsSubTab, TrackedReport } from '../types/pothsathi';
+import type {
+  HazardPin,
+  SubscriptionStatus,
+  TrackAlertsSubTab,
+  TrackedReport,
+  UserSession,
+} from '../types/pothsathi';
 import { AlertsView } from './AlertsView';
 import { TrackerView } from './TrackerView';
 
@@ -9,6 +15,9 @@ interface TrackAlertsHubProps {
   activeReportId: string;
   onSelectReportId: (id: string) => void;
   onUpdateReport: (updated: TrackedReport) => void;
+  currentUser: UserSession | null;
+  onSubscriptionChange: (status: SubscriptionStatus) => void;
+  onUssdReportCreated: (hazard: HazardPin, report: TrackedReport) => void;
   onAnnounce: (msg: string) => void;
 }
 
@@ -19,6 +28,9 @@ export function TrackAlertsHub({
   activeReportId,
   onSelectReportId,
   onUpdateReport,
+  currentUser,
+  onSubscriptionChange,
+  onUssdReportCreated,
   onAnnounce,
 }: TrackAlertsHubProps) {
   return (
@@ -63,10 +75,19 @@ export function TrackAlertsHub({
           activeReportId={activeReportId}
           onSelectReportId={onSelectReportId}
           onUpdateReport={onUpdateReport}
+          userPhone={currentUser?.phone}
           onAnnounce={onAnnounce}
         />
       ) : (
-        <AlertsView onAnnounce={onAnnounce} />
+        <AlertsView
+          currentUser={currentUser}
+          defaultPhone={currentUser?.phone}
+          defaultArea={currentUser?.homeArea}
+          defaultWardOptIn={currentUser?.wardSmsConsent}
+          onSubscriptionChange={onSubscriptionChange}
+          onUssdReportCreated={onUssdReportCreated}
+          onAnnounce={onAnnounce}
+        />
       )}
     </div>
   );

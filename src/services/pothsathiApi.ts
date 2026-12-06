@@ -1,19 +1,33 @@
+import { getHazardCategoryMeta } from '../data/initialData';
 import type {
   ApiDispatchStatus,
   HazardCategory,
   HazardPin,
   MediaSessionResponse,
   SafeRouteOption,
+  SavedCustomRoute,
   SensorTelemetry,
   SubscriptionStatus,
   TrackedReport,
   UserSession,
 } from '../types/pothsathi';
 
+let apiAuthToken: string | null = null;
+
+export function setApiAuthToken(token: string | null) {
+  apiAuthToken = token;
+}
+
 async function postJson<T>(url: string, body: unknown): Promise<T> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (apiAuthToken) {
+    headers.Authorization = `Bearer ${apiAuthToken}`;
+  }
   const res = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify(body),
   });
   const text = await res.text();
@@ -25,28 +39,77 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
 }
 
 async function getJson<T>(url: string): Promise<T> {
-  const res = await fetch(url);
+  const headers: Record<string, string> = {};
+  if (apiAuthToken) {
+    headers.Authorization = `Bearer ${apiAuthToken}`;
+  }
+  const res = await fetch(url, { headers });
   if (!res.ok) {
     throw new Error(`HTTP ${res.status}`);
   }
   return (await res.json()) as T;
 }
 
-export async function fetchMapLayers(): Promise<{
+async function deleteJson<T>(url: string): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (apiAuthToken) {
+    headers.Authorization = `Bearer ${apiAuthToken}`;
+  }
+  const res = await fetch(url, { method: 'DELETE', headers });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+  return (await res.json()) as T;
+}
+
+export async function syncFirebaseProfile(payload?: {
+  name?: string;
+  homeArea?: string;
+  phone?: string;
+  wardSmsConsent?: boolean;
+}): Promise<{
+  ok: boolean;
+  user?: Omit<UserSession, 'token'>;
+  error?: string;
+}> {
+  try {
+    return await postJson('/api/auth/firebase-sync', payload || {});
+  } catch {
+    return { ok: false, error: 'প্রোফাইল সিঙ্ক করা যায়নি।' };
+  }
+}
+
+export async function fetchMapLayers(category?: HazardCategory | 'all'): Promise<{
   hazards?: HazardPin[];
+  reportsMap?: Record<string, TrackedReport>;
   sensor?: SensorTelemetry;
   telecomRecords?: Array<{ hazard: HazardPin; report: TrackedReport }>;
   source: 'api' | 'local';
 }> {
   try {
+    const query = category && category !== 'all' ? `?category=${encodeURIComponent(category)}` : '';
     const data = await getJson<{
       hazards?: HazardPin[];
+      reportsMap?: Record<string, TrackedReport>;
       sensor?: SensorTelemetry;
       telecomRecords?: Array<{ hazard: HazardPin; report: TrackedReport }>;
-    }>('/api/map/layers');
+    }>(`/api/map/layers${query}`);
     return { ...data, source: 'api' };
   } catch {
     return { source: 'local' };
+  }
+}
+
+export async function fetchFilteredHazards(category?: HazardCategory | 'all'): Promise<{
+  ok: boolean;
+  hazards?: HazardPin[];
+  reportsMap?: Record<string, TrackedReport>;
+}> {
+  try {
+    const query = category && category !== 'all' ? `?category=${encodeURIComponent(category)}` : '';
+    return await getJson(`/api/hazards${query}`);
+  } catch {
+    return { ok: false };
   }
 }
 
@@ -89,6 +152,38 @@ export async function requestBackendMediaSession(
   }
 }
 
+export async function uploadMediaAsset(payload: {
+  mediaType: 'image' | 'audio';
+  mimeType: string;
+  dataBase64: string;
+  durationSec?: number;
+}): Promise<{
+  ok: boolean;
+  mediaId?: string;
+  url?: string;
+  sizeBytes?: number;
+  error?: string;
+}> {
+  try {
+    return await postJson('/api/media/upload', payload);
+  } catch {
+    return { ok: false, error: 'মিডিয়া আপলোড করা যায়নি।' };
+  }
+}
+
+export async function upvoteHazard(reportCode: string): Promise<{
+  ok: boolean;
+  reportId?: string;
+  confirmations?: number;
+  error?: string;
+}> {
+  try {
+    return await postJson(`/api/hazards/${encodeURIComponent(reportCode)}/upvote`, {});
+  } catch {
+    return { ok: false, error: 'নিশ্চিতকরণ আপডেট করা যায়নি।' };
+  }
+}
+
 export async function requestSmsOtp(phone: string): Promise<{
   ok: boolean;
   referenceNo?: string;
@@ -97,7 +192,7 @@ export async function requestSmsOtp(phone: string): Promise<{
   dispatch?: ApiDispatchStatus;
 }> {
   try {
-    return await postJson('/api/sms/otp', { phone });
+    return await postJson('/api/sms-otp', { phone });
   } catch {
     return {
       ok: true,
@@ -105,7 +200,7 @@ export async function requestSmsOtp(phone: string): Promise<{
       dispatch: {
         mode: 'netlify-ready-stub',
         service: 'otp',
-        messageBn: 'টেস্ট OTP: 4821 (Netlify AppLink OTP যুক্ত হলে সরাসরি SMS যাবে)',
+        messageBn: 'টেস্ট OTP: 4821 (AppLink OTP যুক্ত হলে সরাসরি SMS যাবে)',
         timestamp: new Date().toISOString(),
       },
     };
@@ -122,6 +217,8 @@ export async function submitHazardReport(payload: {
   otp: string;
   referenceNo?: string;
   photoUrl?: string;
+  photoMediaId?: string;
+  voiceMediaId?: string;
   voiceNoteAttached?: boolean;
 }): Promise<{
   ok: boolean;
@@ -135,52 +232,42 @@ export async function submitHazardReport(payload: {
   } catch {
     const num = Math.floor(483 + Math.random() * 500);
     const id = `#PS-${num}`;
-    const labelMap: Record<HazardCategory, string> = {
-      broken_footpath: 'ভাঙা ফুটপাথ',
-      open_manhole: 'খোলা ম্যানহোল',
-      waterlogging: 'জলাবদ্ধতা',
-      broken_light: 'নষ্ট লাইট',
-      encroachment: 'দখল',
-      unsafe_crossing: 'অনিরাপদ ক্রসিং',
-    };
-    const layerMap: Record<HazardCategory, HazardPin['layer']> = {
-      broken_footpath: 'hazard',
-      open_manhole: 'hazard',
-      waterlogging: 'waterlogging',
-      broken_light: 'light',
-      encroachment: 'hazard',
-      unsafe_crossing: 'hazard',
-    };
+    const meta = getHazardCategoryMeta(payload.category);
+
     const hazard: HazardPin = {
       id: `haz-${num}`,
       reportId: id,
-      category: payload.category,
-      layer: layerMap[payload.category],
-      titleBn: `${payload.locationBn} · ${labelMap[payload.category]}`,
-      shortLabelBn: labelMap[payload.category],
+      category: meta.id,
+      layer: meta.layer,
+      titleBn: `${payload.locationBn} · ${meta.labelBn}`,
+      shortLabelBn: meta.labelBn,
       locationBn: payload.locationBn,
       lat: payload.lat,
       lng: payload.lng,
-      severity: payload.category === 'open_manhole' ? 'high' : 'medium',
-      severityLabelBn: payload.category === 'open_manhole' ? 'ঝুঁকিপূর্ণ' : 'যাচাইকৃত',
+      severity: meta.defaultSeverity,
+      severityLabelBn: meta.severityLabelBn,
       timeAgoBn: 'এইমাত্র',
       confirmations: 1,
       descriptionBn: payload.descriptionBn,
       photoUrl: payload.photoUrl,
-      voiceNoteAttached: payload.voiceNoteAttached,
+      photoMediaId: payload.photoMediaId,
+      voiceMediaId: payload.voiceMediaId,
+      voiceNoteAttached: Boolean(payload.voiceNoteAttached || payload.voiceMediaId),
       channel: 'web',
     };
+
     const report: TrackedReport = {
       id,
-      category: payload.category,
-      titleBn: `${id} · ${labelMap[payload.category]} (${payload.locationBn})`,
+      category: meta.id,
+      titleBn: `${id} · ${meta.labelBn} (${payload.locationBn})`,
       locationBn: payload.locationBn,
       statusLabelBn: 'গৃহীত',
       statusTone: 'in_progress',
-      agencyBn: 'দায়িত্বপ্রাপ্ত সংস্থা: ঢাকা উত্তর সিটি কর্পোরেশন (DNCC)',
-      slaBn: 'SLA: ৪ ঘণ্টা',
+      agencyBn: `দায়িত্বপ্রাপ্ত সংস্থা: ${meta.agencyBn}`,
+      slaBn: meta.slaBn,
       lat: payload.lat,
       lng: payload.lng,
+      photoUrl: payload.photoUrl,
       timeline: [
         {
           stepNumber: 1,
@@ -190,14 +277,14 @@ export async function submitHazardReport(payload: {
         },
         {
           stepNumber: 2,
-          titleBn: '২. IoT সেন্সর দ্বারা নিশ্চিত',
-          subtitleBn: 'নিকটস্থ ESP32 সেন্সর ডেটা যাচাই চলছে',
+          titleBn: '২. IoT সেন্সর ও যাচাই',
+          subtitleBn: 'নিকটস্থ সেন্সর ও কমিউনিটি ডেটা যাচাই চলছে',
           status: 'active',
         },
         {
           stepNumber: 3,
           titleBn: '৩. ক্রু নিযুক্ত (Crew Assigned)',
-          subtitleBn: 'DNCC সংশ্লিষ্ট দলকে পাঠানো হচ্ছে',
+          subtitleBn: `${meta.agencyBn} দল পাঠানো হচ্ছে`,
           status: 'pending',
         },
         {
@@ -208,6 +295,7 @@ export async function submitHazardReport(payload: {
         },
       ],
     };
+
     return {
       ok: true,
       hazard,
@@ -222,18 +310,78 @@ export async function submitHazardReport(payload: {
   }
 }
 
-export async function fetchSafeRoutes(
-  origin: string,
-  destination: string
-): Promise<{ routes?: SafeRouteOption[]; source: 'api' | 'local' }> {
+export async function fetchSafeRoutes(paramsObj: {
+  origin: string;
+  destination: string;
+  originLat: number;
+  originLng: number;
+  destLat: number;
+  destLng: number;
+}): Promise<{
+  routes?: SafeRouteOption[];
+  routeHazards?: HazardPin[];
+  hazards?: HazardPin[];
+  source: 'api' | 'local';
+}> {
   try {
-    const params = new URLSearchParams({ origin, destination });
-    const data = await getJson<{ routes: SafeRouteOption[] }>(
-      `/api/routes/safe?${params.toString()}`
-    );
-    return { routes: data.routes, source: 'api' };
+    const params = new URLSearchParams({
+      origin: paramsObj.origin,
+      destination: paramsObj.destination,
+      originLat: String(paramsObj.originLat),
+      originLng: String(paramsObj.originLng),
+      destLat: String(paramsObj.destLat),
+      destLng: String(paramsObj.destLng),
+    });
+    const data = await getJson<{
+      routes: SafeRouteOption[];
+      routeHazards?: HazardPin[];
+      hazards?: HazardPin[];
+    }>(`/api/routes/safe?${params.toString()}`);
+    return {
+      routes: data.routes,
+      routeHazards: data.routeHazards,
+      hazards: data.hazards,
+      source: 'api',
+    };
   } catch {
     return { source: 'local' };
+  }
+}
+
+export async function fetchSavedRoutes(): Promise<{
+  ok: boolean;
+  routes: SavedCustomRoute[];
+}> {
+  try {
+    return await getJson<{ ok: boolean; routes: SavedCustomRoute[] }>('/api/routes/saved');
+  } catch {
+    return { ok: false, routes: [] };
+  }
+}
+
+export async function saveCustomRoute(payload: {
+  nameBn: string;
+  originLabel: string;
+  originLat: number;
+  originLng: number;
+  destLabel: string;
+  destLat: number;
+  destLng: number;
+  travelMode: 'TRANSIT' | 'BICYCLING' | 'WALKING';
+  waypoints: Array<{ lat: number; lng: number }>;
+}): Promise<{ ok: boolean; route?: SavedCustomRoute; error?: string }> {
+  try {
+    return await postJson('/api/routes/saved', payload);
+  } catch {
+    return { ok: false, error: 'রুট সংরক্ষণ করা যায়নি।' };
+  }
+}
+
+export async function deleteSavedRoute(id: number): Promise<{ ok: boolean }> {
+  try {
+    return await deleteJson(`/api/routes/saved/${id}`);
+  } catch {
+    return { ok: false };
   }
 }
 
@@ -432,7 +580,7 @@ export async function requestAuthOtp(phone: string): Promise<{
       dispatch: {
         mode: 'netlify-ready-stub',
         service: 'otp',
-        messageBn: 'টেস্ট OTP: 4821 (Netlify AppLink OTP যুক্ত হলে সরাসরি SMS যাবে)',
+        messageBn: 'টেস্ট OTP: 4821 (AppLink OTP যুক্ত হলে সরাসরি SMS যাবে)',
         timestamp: new Date().toISOString(),
       },
     };
@@ -442,6 +590,7 @@ export async function requestAuthOtp(phone: string): Promise<{
 export async function verifyAuthOtp(payload: {
   phone: string;
   otp: string;
+  mode?: 'signin' | 'signup';
   referenceNo?: string;
   challengeToken: string;
   name: string;
@@ -460,10 +609,11 @@ export async function verifyAuthOtp(payload: {
       ok: true,
       user: {
         phone: payload.phone.replace(/[^\d]/g, ''),
-        name: payload.name.trim() || 'পথসাথী নাগরিক',
+        name: payload.name.trim() || (payload.mode === 'signin' ? 'পথসাথী সদস্য' : 'পথসাথী নাগরিক'),
         homeArea: payload.homeArea || 'মিরপুর-১০',
         wardSmsConsent: payload.wardSmsConsent,
         subscriptionStatus: 'UNREGISTERED',
+        authProvider: 'otp',
         token: `local-session-${Date.now()}`,
       },
       dispatch: {

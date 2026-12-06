@@ -12,7 +12,6 @@ import type {
   TrackedReport,
   UserSession,
 } from '../types/pothsathi';
-import { ApiSlotCard } from './ApiSlotCard';
 
 interface AlertsViewProps {
   currentUser: UserSession | null;
@@ -56,7 +55,6 @@ export function AlertsView({
   const [nightWalkMsgBn, setNightWalkMsgBn] = useState<string | null>(null);
   const [copiedUssd, setCopiedUssd] = useState(false);
 
-  // Interactive USSD (*XXX#) simulator drawer state
   const [ussdOpen, setUssdOpen] = useState(false);
   const [ussdSessionId, setUssdSessionId] = useState<string>('');
   const [ussdScreenText, setUssdScreenText] = useState<string>('');
@@ -138,12 +136,12 @@ export function AlertsView({
 
   const handleCopyUssd = async () => {
     try {
-      await navigator.clipboard.writeText('*XXX#');
+      await navigator.clipboard.writeText('*770#');
       setCopiedUssd(true);
       onAnnounce('USSD কোড কপি হয়েছে');
       window.setTimeout(() => setCopiedUssd(false), 2000);
     } catch {
-      onAnnounce('ডায়াল করুন *XXX#');
+      onAnnounce('ডায়াল করুন *770#');
     }
   };
 
@@ -184,12 +182,10 @@ export function AlertsView({
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
-      {/* Left column: Free Ward SMS + My Commute Plan (AppLink Subscription) + API Slot */}
       <div className="space-y-4 lg:col-span-6">
-        {/* Card 1: Free Emergency Ward SMS */}
         <section
           aria-labelledby="ward-sms-heading"
-          className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs"
+          className="rounded-3xl border border-slate-200 bg-white p-5 shadow-xs"
         >
           <div className="flex items-start justify-between gap-3">
             <div>
@@ -207,7 +203,7 @@ export function AlertsView({
               aria-label="ফ্রি জরুরি ওয়ার্ড সতর্কতা SMS চালু বা বন্ধ করুন"
               onClick={handleToggleWardOptIn}
               className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-colors ${
-                wardSmsOptIn ? 'bg-[#5B47C7]' : 'bg-slate-200'
+                wardSmsOptIn ? 'bg-[#0F766E]' : 'bg-slate-200'
               }`}
             >
               <span
@@ -234,10 +230,9 @@ export function AlertsView({
           </div>
         </section>
 
-        {/* Card 2: My Commute Plan (AppLink Subscription API for Premium Users) */}
         <section
           aria-labelledby="commute-plan-heading"
-          className={`rounded-2xl border bg-white p-4 shadow-xs ${
+          className={`rounded-3xl border bg-white p-5 shadow-xs ${
             subscribed ? 'border-[#0F766E] ring-1 ring-[#0F766E]' : 'border-[#99F6E4]'
           }`}
         >
@@ -259,7 +254,7 @@ export function AlertsView({
                 </span>
               </div>
               <p className="mt-1 text-xs text-slate-600">
-                রুট: মিরপুর-১০ থেকে ফার্মগেট · জ্যাম, পানি, AQI সতর্কতা ও ফ্রি লাইভ বাস ETA
+                আপনার নিয়মিত রুটে জ্যাম, পানি, AQI সতর্কতা ও ফ্রি লাইভ বাস ETA
               </p>
               {baseSize && (
                 <p className="mt-0.5 text-[11px] font-medium text-[#0F766E]">
@@ -306,7 +301,7 @@ export function AlertsView({
                 className={`h-3.5 w-3.5 ${subLoading ? 'animate-spin' : ''}`}
                 aria-hidden="true"
               />
-              <span>AppLink স্ট্যাটাস যাচাই করুন</span>
+              <span>সাবস্ক্রিপশন স্ট্যাটাস যাচাই করুন</span>
             </button>
           </div>
 
@@ -319,19 +314,12 @@ export function AlertsView({
             </p>
           )}
         </section>
-
-        <ApiSlotCard
-          endpointTitle="API SLOT · POST /subscription (action=1 / action=0)"
-          subtitleBn="প্রিমিয়াম সাবস্ক্রিপশন, চার্জিং ইনফো ও অপ্ট-ইন অ্যালার্ট (AppLink Subscription)"
-        />
       </div>
 
-      {/* Right column: Night-Walk Check-In + Feature Phone USSD Tip & Simulator */}
       <div className="space-y-4 lg:col-span-6">
-        {/* Card 3: Night-Walk Check-In */}
         <section
           aria-labelledby="night-walk-heading"
-          className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs"
+          className="rounded-3xl border border-slate-200 bg-white p-5 shadow-xs"
         >
           <div className="flex items-center gap-2">
             <Shield className="h-4.5 w-4.5 text-[#0F766E]" aria-hidden="true" />
@@ -375,15 +363,14 @@ export function AlertsView({
           )}
         </section>
 
-        {/* Card 4: Feature-Phone USSD / SMS Tip + Interactive USSD Reporting */}
         <section
           aria-labelledby="ussd-tip-heading"
-          className="rounded-2xl border border-[#CCFBF1] bg-[#F0FDFA] p-4"
+          className="rounded-3xl border border-[#CCFBF1] bg-[#F0FDFA] p-5"
         >
           <div className="flex items-start justify-between gap-3">
             <div>
               <h2 id="ussd-tip-heading" className="text-sm font-bold text-[#0F766E]">
-                বাটন ফোন ব্যবহারকারী? ডায়াল করুন *XXX# (USSD)
+                বাটন ফোন ব্যবহারকারী? ডায়াল করুন *770# (USSD)
               </h2>
               <p className="mt-1 font-mono-nums text-xs text-slate-700">
                 অথবা SMS পাঠান: HAZARD &lt;area&gt; &lt;type&gt;
@@ -411,7 +398,7 @@ export function AlertsView({
               className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#0F766E] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#0D5F58]"
             >
               <Phone className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{ussdOpen ? 'নতুন USSD সেশন (*XXX#)' : 'USSD রিপোর্ট টেস্ট করুন'}</span>
+              <span>{ussdOpen ? 'নতুন USSD সেশন (*770#)' : 'USSD রিপোর্ট টেস্ট করুন'}</span>
             </button>
           </div>
 

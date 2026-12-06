@@ -4,9 +4,10 @@
  */
 
 import { useEffect, useState } from 'react';
+import { signOut } from 'firebase/auth';
 import { AppHeader } from './components/AppHeader';
 import { BottomNav } from './components/BottomNav';
-import { LoginView } from './components/LoginView';
+import { LoginView, type AuthMode } from './components/LoginView';
 import { MapView } from './components/MapView';
 import { ReportView } from './components/ReportView';
 import { RouteView } from './components/RouteView';
@@ -18,7 +19,8 @@ import {
   INITIAL_REPORTS,
   INITIAL_SENSOR,
 } from './data/initialData';
-import { fetchMapLayers } from './services/pothsathiApi';
+import { auth } from './lib/firebase';
+import { fetchMapLayers, setApiAuthToken } from './services/pothsathiApi';
 import type {
   AppTab,
   HazardPin,
@@ -34,17 +36,15 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('login');
   const [trackSubTab, setTrackSubTab] = useState<TrackAlertsSubTab>('tracker');
   const [loginStep, setLoginStep] = useState<1 | 2>(1);
+  const [authMode, setAuthMode] = useState<AuthMode>('signin');
   const [currentUser, setCurrentUser] = useState<UserSession | null>(null);
   const [selectedAreaId, setSelectedAreaId] = useState<string>('mirpur-10');
 
   const [hazards, setHazards] = useState<HazardPin[]>(INITIAL_HAZARDS);
   const [sensor, setSensor] = useState<SensorTelemetry>(INITIAL_SENSOR);
-  const [selectedHazardId, setSelectedHazardId] = useState<string>(
-    INITIAL_HAZARDS[0].id
-  );
+  const [selectedHazardId, setSelectedHazardId] = useState<string>(INITIAL_HAZARDS[0].id);
 
-  const [reports, setReports] =
-    useState<Record<string, TrackedReport>>(INITIAL_REPORTS);
+  const [reports, setReports] = useState<Record<string, TrackedReport>>(INITIAL_REPORTS);
   const [activeReportId, setActiveReportId] = useState<string>('#PS-482');
 
   const [a11yLarge, setA11yLarge] = useState<boolean>(false);
@@ -52,7 +52,6 @@ export default function App() {
   const [liveAnnouncement, setLiveAnnouncement] = useState<string>('');
   const [quotaExceeded, setQuotaExceeded] = useState<boolean>(false);
 
-  // Sync A+ accessibility scale to root <html>
   useEffect(() => {
     const root = document.documentElement;
     if (a11yLarge || routeA11yMode) {
@@ -62,7 +61,6 @@ export default function App() {
     }
   }, [a11yLarge, routeA11yMode]);
 
-  // 1-second logo intro on launch, then land on login page
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setShowIntro(false);
@@ -70,18 +68,29 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, []);
 
-  // Listen for Google Maps Platform quota events
   useEffect(() => {
     const onQuota = () => setQuotaExceeded(true);
     window.addEventListener('gmp-quota-exceeded', onQuota);
     return () => window.removeEventListener('gmp-quota-exceeded', onQuota);
   }, []);
 
-  // Load initial sensor/map feed & any USSD/SMS-reported hazards from backend API slot
+  // Hydrate full hazards & tracked reports from PostgreSQL after authentication
   useEffect(() => {
+    if (!currentUser) return;
+    let cancelled = false;
     void fetchMapLayers().then((res) => {
+      if (cancelled) return;
       if (res.sensor) {
         setSensor(res.sensor);
+      }
+      if (res.hazards && res.hazards.length > 0) {
+        setHazards(res.hazards);
+        setSelectedHazardId((prev) =>
+          res.hazards?.some((h) => h.id === prev) ? prev : res.hazards![0].id
+        );
+      }
+      if (res.reportsMap && Object.keys(res.reportsMap).length > 0) {
+        setReports(res.reportsMap);
       }
       if (res.telecomRecords && res.telecomRecords.length > 0) {
         const extraHazards = res.telecomRecords.map((r) => r.hazard);
@@ -101,7 +110,10 @@ export default function App() {
         });
       }
     });
-  }, []);
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser]);
 
   const announce = (msg: string) => {
     setLiveAnnouncement(msg);
@@ -121,6 +133,12 @@ export default function App() {
     setActiveReportId(report.id);
   };
 
+  const handleUpvoteHazard = (reportId: string, confirmations: number) => {
+    setHazards((prev) =>
+      prev.map((h) => (h.reportId === reportId ? { ...h, confirmations } : h))
+    );
+  };
+
   const handleUpdateReport = (updated: TrackedReport) => {
     setReports((prev) => ({ ...prev, [updated.id]: updated }));
   };
@@ -129,20 +147,39 @@ export default function App() {
     setCurrentUser((prev) => (prev ? { ...prev, subscriptionStatus: status } : prev));
   };
 
+  const navigateToTab = (tab: AppTab) => {
+    if (!currentUser) {
+      setActiveTab('login');
+      return;
+    }
+    setActiveTab(tab);
+  };
+
   const handleLoginSuccess = (user: UserSession) => {
+    setApiAuthToken(user.token);
     setCurrentUser(user);
     const matchedArea = AREA_PRESETS.find((a) => a.labelBn === user.homeArea);
     if (matchedArea) {
       setSelectedAreaId(matchedArea.id);
     }
+    setLoginStep(1);
+    setActiveTab('map');
+  };
+
+  const handleLogout = () => {
+    void signOut(auth).catch(() => undefined);
+    setApiAuthToken(null);
+    setCurrentUser(null);
+    setLoginStep(1);
+    setActiveTab('login');
   };
 
   const handleBackFromLogin = () => {
-    if (!currentUser && loginStep === 2) {
+    if (!currentUser) {
       setLoginStep(1);
-    } else {
-      setActiveTab('map');
+      return;
     }
+    setActiveTab('map');
   };
 
   const toggleA11y = () => {
@@ -157,7 +194,6 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-slate-900">
-      {/* Skip-to-content accessibility link */}
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-xl focus:bg-[#0F766E] focus:px-4 focus:py-2 focus:text-sm focus:font-bold focus:text-white"
@@ -165,7 +201,6 @@ export default function App() {
         মূল বিষয়বস্তুতে যান
       </a>
 
-      {/* Google Maps Platform Quota Notice (shown only if triggered) */}
       {quotaExceeded && (
         <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
           <span>
@@ -183,28 +218,23 @@ export default function App() {
         </div>
       )}
 
-      {/* Screen reader live region */}
       <div className="sr-only" aria-live="polite" aria-atomic="true">
         {liveAnnouncement}
       </div>
 
       <AppHeader
-        activeTab={activeTab}
+        activeTab={currentUser ? activeTab : 'login'}
         trackSubTab={trackSubTab}
         loginStep={loginStep}
+        authMode={authMode}
         selectedAreaId={selectedAreaId}
         onSelectArea={(id) => {
           setSelectedAreaId(id);
           announce('এলাকা পরিবর্তন করা হয়েছে');
         }}
-        onBackToMap={() => setActiveTab('map')}
+        onBackToMap={() => navigateToTab('map')}
         onBackFromLogin={handleBackFromLogin}
-        onSelectTab={(tab) => {
-          if (tab === 'login' && !currentUser) {
-            setLoginStep(1);
-          }
-          setActiveTab(tab);
-        }}
+        onSelectTab={navigateToTab}
         a11yLarge={a11yLarge}
         onToggleA11yLarge={toggleA11y}
         activeReportId={activeReportId}
@@ -213,83 +243,94 @@ export default function App() {
 
       <main
         id="main-content"
-        className="mx-auto w-full max-w-7xl px-4 pb-24 pt-4 sm:px-6 md:pb-10 md:pt-6"
+        className={`mx-auto w-full max-w-7xl px-4 pt-4 sm:px-6 md:pb-10 md:pt-6 ${
+          currentUser ? 'pb-24' : 'pb-10'
+        }`}
       >
-        {activeTab === 'map' && (
-          <MapView
-            hazards={hazards}
-            sensor={sensor}
-            selectedAreaId={selectedAreaId}
-            selectedHazardId={selectedHazardId}
-            onSelectHazard={setSelectedHazardId}
-            onOpenReport={() => setActiveTab('report')}
-            onTrackReport={handleTrackReport}
-            quotaExceeded={quotaExceeded}
-            onAnnounce={announce}
-          />
-        )}
-
-        {activeTab === 'report' && (
-          <ReportView
-            defaultPhone={currentUser?.phone}
-            onReportCreated={handleReportCreated}
-            onTrackReport={handleTrackReport}
-            onAnnounce={announce}
-          />
-        )}
-
-        {activeTab === 'route' && (
-          <RouteView
-            accessibilityMode={routeA11yMode}
-            onToggleAccessibilityMode={() => {
-              const next = !routeA11yMode;
-              setRouteA11yMode(next);
-              announce(
-                next
-                  ? 'সহজ পাঠ ও ধাপ-মুক্ত রুট মোড চালু হয়েছে'
-                  : 'সহজ পাঠ মোড বন্ধ করা হয়েছে'
-              );
-            }}
-            quotaExceeded={quotaExceeded}
-            currentUser={currentUser}
-            onAnnounce={announce}
-          />
-        )}
-
-        {activeTab === 'track-alerts' && (
-          <TrackAlertsHub
-            subTab={trackSubTab}
-            onSelectSubTab={setTrackSubTab}
-            reports={reports}
-            activeReportId={activeReportId}
-            onSelectReportId={setActiveReportId}
-            onUpdateReport={handleUpdateReport}
-            currentUser={currentUser}
-            onSubscriptionChange={handleSubscriptionChange}
-            onUssdReportCreated={handleReportCreated}
-            onAnnounce={announce}
-          />
-        )}
-
-        {activeTab === 'login' && (
+        {!currentUser || activeTab === 'login' ? (
           <LoginView
             step={loginStep}
             onChangeStep={setLoginStep}
+            authMode={authMode}
+            onChangeAuthMode={setAuthMode}
             currentUser={currentUser}
             onLoginSuccess={handleLoginSuccess}
-            onLogout={() => setCurrentUser(null)}
-            onReturnToMap={() => setActiveTab('map')}
+            onLogout={handleLogout}
+            onReturnToMap={() => navigateToTab('map')}
             a11yLarge={a11yLarge}
             onToggleA11yLarge={toggleA11y}
             onAnnounce={announce}
           />
+        ) : (
+          <>
+            {activeTab === 'map' && (
+              <MapView
+                hazards={hazards}
+                sensor={sensor}
+                selectedAreaId={selectedAreaId}
+                selectedHazardId={selectedHazardId}
+                onSelectHazard={setSelectedHazardId}
+                onUpvoteHazard={handleUpvoteHazard}
+                onOpenReport={() => navigateToTab('report')}
+                onTrackReport={handleTrackReport}
+                quotaExceeded={quotaExceeded}
+                onAnnounce={announce}
+              />
+            )}
+
+            {activeTab === 'report' && (
+              <ReportView
+                defaultPhone={currentUser.phone}
+                onReportCreated={handleReportCreated}
+                onTrackReport={handleTrackReport}
+                onAnnounce={announce}
+              />
+            )}
+
+            {activeTab === 'route' && (
+              <RouteView
+                hazards={hazards}
+                accessibilityMode={routeA11yMode}
+                onToggleAccessibilityMode={() => {
+                  const next = !routeA11yMode;
+                  setRouteA11yMode(next);
+                  announce(
+                    next
+                      ? 'সহজ পাঠ ও ধাপ-মুক্ত রুট মোড চালু হয়েছে'
+                      : 'সহজ পাঠ মোড বন্ধ করা হয়েছে'
+                  );
+                }}
+                quotaExceeded={quotaExceeded}
+                currentUser={currentUser}
+                onTrackReport={handleTrackReport}
+                onAnnounce={announce}
+              />
+            )}
+
+            {activeTab === 'track-alerts' && (
+              <TrackAlertsHub
+                subTab={trackSubTab}
+                onSelectSubTab={setTrackSubTab}
+                reports={reports}
+                activeReportId={activeReportId}
+                onSelectReportId={setActiveReportId}
+                onUpdateReport={handleUpdateReport}
+                currentUser={currentUser}
+                onSubscriptionChange={handleSubscriptionChange}
+                onUssdReportCreated={handleReportCreated}
+                onAnnounce={announce}
+              />
+            )}
+          </>
         )}
       </main>
 
-      <BottomNav
-        activeTab={activeTab === 'login' ? 'map' : activeTab}
-        onSelectTab={setActiveTab}
-      />
+      {currentUser && (
+        <BottomNav
+          activeTab={activeTab === 'login' ? 'map' : activeTab}
+          onSelectTab={navigateToTab}
+        />
+      )}
     </div>
   );
 }

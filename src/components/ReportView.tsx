@@ -2,28 +2,39 @@ import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Camera,
+  Car,
   CheckCircle2,
   Droplets,
+  Flame,
   Layers,
   Lightbulb,
   MapPin,
+  Megaphone,
   Mic,
   RefreshCw,
   Route as RouteIcon,
   Shield,
+  ShieldBan,
   Square,
   SwitchCamera,
+  Trees,
   Upload,
   X,
+  Zap,
 } from 'lucide-react';
-import { HAZARD_CATEGORIES, MIRPUR_10_CENTER, SAMPLE_HAZARD_PHOTO } from '../data/initialData';
+import {
+  AREA_PRESETS,
+  HAZARD_CATEGORIES,
+  MIRPUR_10_CENTER,
+  SAMPLE_HAZARD_PHOTO,
+} from '../data/initialData';
 import {
   requestBackendMediaSession,
   requestSmsOtp,
   submitHazardReport,
+  uploadMediaAsset,
 } from '../services/pothsathiApi';
 import type { HazardCategory, HazardPin, TrackedReport } from '../types/pothsathi';
-import { ApiSlotCard } from './ApiSlotCard';
 
 interface ReportViewProps {
   defaultPhone?: string;
@@ -32,22 +43,65 @@ interface ReportViewProps {
   onAnnounce: (msg: string) => void;
 }
 
+async function compressImageToJpegBase64(dataUrl: string): Promise<string> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const maxDim = 1024;
+      let { width, height } = img;
+      if (width > maxDim || height > maxDim) {
+        if (width >= height) {
+          height = Math.round((height * maxDim) / width);
+          width = maxDim;
+        } else {
+          width = Math.round((width * maxDim) / height);
+          height = maxDim;
+        }
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(dataUrl.split(',')[1] || '');
+        return;
+      }
+      ctx.drawImage(img, 0, 0, width, height);
+      const out = canvas.toDataURL('image/jpeg', 0.82);
+      resolve(out.split(',')[1] || '');
+    };
+    img.onerror = () => resolve(dataUrl.split(',')[1] || '');
+    img.src = dataUrl;
+  });
+}
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      resolve(result.split(',')[1] || '');
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+}
+
 export function ReportView({
   defaultPhone,
   onReportCreated,
   onTrackReport,
   onAnnounce,
 }: ReportViewProps) {
-  const [selectedCategory, setSelectedCategory] =
-    useState<HazardCategory>('open_manhole');
+  const [selectedCategory, setSelectedCategory] = useState<HazardCategory>('open_manhole');
   const [coords, setCoords] = useState(MIRPUR_10_CENTER);
   const [locationLabel, setLocationLabel] = useState('মিরপুর-১০');
   const [gpsLoading, setGpsLoading] = useState(false);
 
-  const [descriptionBn, setDescriptionBn] = useState(
-    'গোলচত্বরের উত্তর পাশে ম্যানহোলের ঢাকনা খোলা আছে।'
-  );
+  const [descriptionBn, setDescriptionBn] = useState('');
   const [photoPreview, setPhotoPreview] = useState<string>(SAMPLE_HAZARD_PHOTO);
+  const [savedPhotoMediaId, setSavedPhotoMediaId] = useState<string | undefined>(undefined);
+  const [photoUploadStatusBn, setPhotoUploadStatusBn] = useState<string | null>(null);
   const [isDraggingPhoto, setIsDraggingPhoto] = useState(false);
 
   // Camera modal & MediaStream state
@@ -63,14 +117,16 @@ export function ReportView({
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
   const [voiceSeconds, setVoiceSeconds] = useState(0);
   const [voiceAudioUrl, setVoiceAudioUrl] = useState<string | null>(null);
+  const [savedVoiceMediaId, setSavedVoiceMediaId] = useState<string | undefined>(undefined);
   const [voiceStatusBn, setVoiceStatusBn] = useState<string | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const voiceStreamRef = useRef<MediaStream | null>(null);
   const voiceChunksRef = useRef<BlobPart[]>([]);
+  const voiceSecondsRef = useRef<number>(0);
   const speechRecRef = useRef<{ stop: () => void } | null>(null);
   const voiceTimerRef = useRef<number | null>(null);
 
-  // Phone + OTP + Submit
+  // Phone + Optional SMS confirmation + Submit
   const [phone, setPhone] = useState(defaultPhone || '01912345678');
   const [otp, setOtp] = useState('');
   const [otpReferenceNo, setOtpReferenceNo] = useState('');
@@ -115,6 +171,24 @@ export function ReportView({
     };
   }, []);
 
+  const persistPhotoToDatabase = async (dataUrl: string) => {
+    setPhotoPreview(dataUrl);
+    setPhotoUploadStatusBn('ছবি ডেটাবেসে সংরক্ষণ হচ্ছে...');
+    const base64 = await compressImageToJpegBase64(dataUrl);
+    const uploaded = await uploadMediaAsset({
+      mediaType: 'image',
+      mimeType: 'image/jpeg',
+      dataBase64: base64,
+    });
+    if (uploaded.ok && uploaded.mediaId && uploaded.url) {
+      setSavedPhotoMediaId(uploaded.mediaId);
+      setPhotoPreview(uploaded.url);
+      setPhotoUploadStatusBn('ছবি ডেটাবেসে সংরক্ষিত হয়েছে');
+    } else {
+      setPhotoUploadStatusBn('ছবি প্রস্তুত আছে (রিপোর্টের সাথে যুক্ত হবে)');
+    }
+  };
+
   const handleRefreshGps = () => {
     if (!navigator.geolocation) {
       onAnnounce('ব্রাউজারে জিপিএস সুবিধা নেই, ডিফল্ট মিরপুর-১০ ব্যবহৃত হচ্ছে');
@@ -139,18 +213,18 @@ export function ReportView({
   const startDeviceCamera = async (requestedFacing: 'environment' | 'user') => {
     stopCameraStream();
     setCameraErrorBn(null);
-    setCameraStatusBn('ব্যাকএন্ড থেকে ক্যামেরা অনুমতি যাচাই হচ্ছে...');
+    setCameraStatusBn('ক্যামেরা অনুমতি যাচাই হচ্ছে...');
 
     const session = await requestBackendMediaSession('camera');
     if (!session.authorized) {
-      setCameraErrorBn('ব্যাকএন্ড ক্যামেরা সেশন অনুমোদন দেয়নি।');
+      setCameraErrorBn('ক্যামেরা সেশন অনুমোদন দেয়নি।');
       return;
     }
 
     setCameraStatusBn(session.promptReasonBn);
     if (!navigator.mediaDevices?.getUserMedia) {
       setCameraErrorBn(
-        'এই ডিভাইস বা ব্রাউজারে সরাসরি ক্যামেরা সমর্থিত নয়। নিচে থেকে ছবি আপলোড করুন।'
+        'এই ব্রাউজারে সরাসরি ক্যামেরা সমর্থিত নয়। নিচে থেকে ছবি আপলোড করুন।'
       );
       return;
     }
@@ -198,10 +272,10 @@ export function ReportView({
     if (!ctx) return;
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
     const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
-    setPhotoPreview(dataUrl);
     stopCameraStream();
     setCameraModalOpen(false);
-    onAnnounce('ক্যামেরা থেকে ছবি সফলভাবে তোলা হয়েছে');
+    void persistPhotoToDatabase(dataUrl);
+    onAnnounce('ক্যামেরা থেকে ছবি তোলা ও সংরক্ষণ সম্পন্ন হয়েছে');
   };
 
   const handleFilePicked = (file: File | undefined) => {
@@ -209,9 +283,9 @@ export function ReportView({
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
-        setPhotoPreview(reader.result);
         setCameraModalOpen(false);
         stopCameraStream();
+        void persistPhotoToDatabase(reader.result);
         onAnnounce('ছবি সংযুক্ত করা হয়েছে');
       }
     };
@@ -225,15 +299,15 @@ export function ReportView({
       }
       stopVoiceStream();
       setIsRecordingVoice(false);
-      setVoiceStatusBn('ভয়েস নোট সংরক্ষিত হয়েছে');
+      setVoiceStatusBn('ভয়েস নোট ডেটাবেসে সংরক্ষণ হচ্ছে...');
       onAnnounce('বাংলা ভয়েস নোট রেকর্ড সম্পন্ন হয়েছে');
       return;
     }
 
-    setVoiceStatusBn('ব্যাকএন্ড থেকে মাইক্রোফোন অনুমতি যাচাই হচ্ছে...');
+    setVoiceStatusBn('মাইক্রোফোন অনুমতি যাচাই হচ্ছে...');
     const session = await requestBackendMediaSession('audio');
     if (!session.authorized) {
-      setVoiceStatusBn('ব্যাকএন্ড ভয়েস সেশন অনুমোদন দেয়নি');
+      setVoiceStatusBn('ভয়েস সেশন অনুমোদন দেয়নি');
       return;
     }
 
@@ -255,12 +329,33 @@ export function ReportView({
         }
       };
       recorder.onstop = () => {
-        const blob = new Blob(voiceChunksRef.current, { type: 'audio/webm' });
-        const url = URL.createObjectURL(blob);
-        setVoiceAudioUrl(url);
+        const mimeType = recorder.mimeType || 'audio/webm';
+        const blob = new Blob(voiceChunksRef.current, { type: mimeType });
+        const localUrl = URL.createObjectURL(blob);
+        setVoiceAudioUrl(localUrl);
+
+        void blobToBase64(blob)
+          .then((dataBase64) =>
+            uploadMediaAsset({
+              mediaType: 'audio',
+              mimeType,
+              dataBase64,
+              durationSec: voiceSecondsRef.current,
+            })
+          )
+          .then((uploaded) => {
+            if (uploaded.ok && uploaded.mediaId && uploaded.url) {
+              setSavedVoiceMediaId(uploaded.mediaId);
+              setVoiceAudioUrl(uploaded.url);
+              setVoiceStatusBn('ভয়েস নোট ডেটাবেসে স্থায়ীভাবে সংরক্ষিত হয়েছে');
+            } else {
+              setVoiceStatusBn('ভয়েস নোট প্রস্তুত হয়েছে');
+            }
+          });
       };
 
       recorder.start();
+      voiceSecondsRef.current = 0;
       setVoiceSeconds(0);
       setIsRecordingVoice(true);
       setVoiceStatusBn('রেকর্ডিং চলছে... বাংলায় বলুন');
@@ -269,6 +364,7 @@ export function ReportView({
       let elapsed = 0;
       voiceTimerRef.current = window.setInterval(() => {
         elapsed += 1;
+        voiceSecondsRef.current = elapsed;
         setVoiceSeconds(elapsed);
         if (elapsed >= session.maxDurationSec) {
           if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
@@ -279,7 +375,6 @@ export function ReportView({
         }
       }, 1000);
 
-      // Optional Bangla Web Speech live transcription
       const win = window as unknown as {
         SpeechRecognition?: new () => {
           lang: string;
@@ -341,30 +436,30 @@ export function ReportView({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!phone.trim() || phone.trim().length < 10) {
-      setOtpHintBn('অনুগ্রহ করে সঠিক ১১ সংখ্যার মোবাইল নম্বর দিন।');
-      return;
-    }
     setSubmitting(true);
     const res = await submitHazardReport({
       category: selectedCategory,
-      locationBn: locationLabel,
+      locationBn: locationLabel.trim() || 'মিরপুর-১০',
       lat: coords.lat,
       lng: coords.lng,
-      descriptionBn,
-      phone,
+      descriptionBn:
+        descriptionBn.trim() ||
+        `${locationLabel.trim() || 'মিরপুর-১০'} এলাকায় সমস্যা শনাক্ত হয়েছে।`,
+      phone: phone.trim() || '01912345678',
       otp: otp || '4821',
       referenceNo: otpReferenceNo || undefined,
       photoUrl: photoPreview,
-      voiceNoteAttached: Boolean(voiceAudioUrl),
+      photoMediaId: savedPhotoMediaId,
+      voiceMediaId: savedVoiceMediaId,
+      voiceNoteAttached: Boolean(voiceAudioUrl || savedVoiceMediaId),
     });
     setSubmitting(false);
     if (!res.ok || !res.hazard || !res.report) {
-      setOtpHintBn(res.error || 'রিপোর্ট পাঠানো যায়নি। OTP যাচাই করুন।');
+      setOtpHintBn(res.error || 'রিপোর্ট পাঠানো যায়নি।');
       return;
     }
     onReportCreated(res.hazard, res.report);
-    const msg = res.dispatch?.messageBn || `${res.report.id} সফলভাবে পাঠানো হয়েছে।`;
+    const msg = res.dispatch?.messageBn || `${res.report.id} সফলভাবে সংরক্ষিত হয়েছে।`;
     setSubmitBanner({
       reportId: res.report.id,
       messageBn: msg,
@@ -374,30 +469,42 @@ export function ReportView({
 
   const renderCategoryIcon = (cat: HazardCategory) => {
     switch (cat) {
-      case 'broken_footpath':
-        return <Layers className="h-5 w-5 text-[#D97706]" aria-hidden="true" />;
+      case 'fire':
+        return <Flame className="h-5 w-5 text-red-600" aria-hidden="true" />;
+      case 'road_accident':
+        return <Car className="h-5 w-5 text-rose-600" aria-hidden="true" />;
+      case 'movement_protest':
+        return <Megaphone className="h-5 w-5 text-purple-700" aria-hidden="true" />;
+      case 'police_blockade':
+        return <ShieldBan className="h-5 w-5 text-indigo-700" aria-hidden="true" />;
       case 'open_manhole':
         return <AlertTriangle className="h-5 w-5 text-[#DC2626]" aria-hidden="true" />;
       case 'waterlogging':
         return <Droplets className="h-5 w-5 text-[#2563EB]" aria-hidden="true" />;
+      case 'broken_footpath':
+        return <Layers className="h-5 w-5 text-[#D97706]" aria-hidden="true" />;
       case 'broken_light':
         return <Lightbulb className="h-5 w-5 text-[#D97706]" aria-hidden="true" />;
       case 'encroachment':
         return <Shield className="h-5 w-5 text-[#0F766E]" aria-hidden="true" />;
       case 'unsafe_crossing':
         return <RouteIcon className="h-5 w-5 text-[#0F766E]" aria-hidden="true" />;
+      case 'fallen_tree':
+        return <Trees className="h-5 w-5 text-emerald-700" aria-hidden="true" />;
+      case 'gas_power_hazard':
+        return <Zap className="h-5 w-5 text-orange-600" aria-hidden="true" />;
     }
   };
 
   return (
-    <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
-      {/* Left column: Hazard picker + Auto-GPS + Camera/Voice triggers + Description */}
-      <div className="space-y-3.5 lg:col-span-7">
+    <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
+      {/* Left column: 12 Hazard Categories + Area/GPS + Camera/Voice + Description */}
+      <div className="space-y-4 lg:col-span-7">
         <fieldset className="space-y-2.5">
           <legend className="text-sm font-bold text-slate-900">
-            ১. বিপদের ধরন বেছে নিন
+            ১. সমস্যার ধরন বেছে নিন (১২টি ক্যাটাগরি)
           </legend>
-          <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4">
             {HAZARD_CATEGORIES.map((item) => {
               const selected = selectedCategory === item.id;
               return (
@@ -406,43 +513,83 @@ export function ReportView({
                   type="button"
                   onClick={() => setSelectedCategory(item.id)}
                   aria-pressed={selected}
-                  className={`flex min-h-[82px] flex-col items-center justify-center gap-2 rounded-2xl border p-3 text-center transition-all ${
+                  className={`flex min-h-[78px] flex-col items-center justify-center gap-1.5 rounded-2xl border p-2.5 text-center transition-all ${
                     selected
-                      ? 'border-[#0F766E] bg-[#CCFBF1]/55 text-[#0F766E] shadow-xs ring-1 ring-[#0F766E]'
+                      ? 'border-[#0F766E] bg-[#CCFBF1]/60 text-[#0F766E] shadow-xs ring-1 ring-[#0F766E]'
                       : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
                   }`}
                 >
                   {renderCategoryIcon(item.id)}
-                  <span className="text-xs font-semibold leading-tight">
-                    {item.labelBn}
-                  </span>
+                  <span className="text-xs font-semibold leading-tight">{item.labelBn}</span>
                 </button>
               );
             })}
           </div>
         </fieldset>
 
-        {/* Auto-GPS bar */}
-        <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#CCFBF1] bg-[#F0FDFA] px-3.5 py-2.5">
-          <div className="flex min-w-0 items-center gap-2 text-xs text-slate-700">
-            <MapPin className="h-4 w-4 shrink-0 text-[#0F766E]" aria-hidden="true" />
-            <span className="truncate font-mono-nums">
-              অটো-জিপিএস: {locationLabel} ({coords.lat.toFixed(4)}° N, {coords.lng.toFixed(4)}° E)
-            </span>
+        {/* Area Picker & Auto-GPS Bar */}
+        <div className="rounded-2xl border border-[#CCFBF1] bg-[#F0FDFA] p-3.5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2 text-xs text-slate-800">
+              <MapPin className="h-4 w-4 shrink-0 text-[#0F766E]" aria-hidden="true" />
+              <span className="truncate font-mono-nums font-semibold">
+                {coords.lat.toFixed(4)}° N, {coords.lng.toFixed(4)}° E
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleRefreshGps}
+              disabled={gpsLoading}
+              aria-label="জিপিএস আপডেট করুন"
+              className="flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-xl bg-white px-3 py-1 text-xs font-semibold text-[#0F766E] border border-[#CCFBF1] hover:bg-slate-50"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${gpsLoading ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              <span>অটো-জিপিএস</span>
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={handleRefreshGps}
-            disabled={gpsLoading}
-            aria-label="জিপিএস আপডেট করুন"
-            className="flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-xs font-semibold text-[#0F766E] border border-[#CCFBF1] hover:bg-slate-50"
-          >
-            <RefreshCw
-              className={`h-3.5 w-3.5 ${gpsLoading ? 'animate-spin' : ''}`}
-              aria-hidden="true"
-            />
-            <span className="hidden sm:inline">আপডেট</span>
-          </button>
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div>
+              <label htmlFor="report-area-preset" className="block text-[11px] font-medium text-slate-600">
+                এলাকা নির্বাচন করুন
+              </label>
+              <select
+                id="report-area-preset"
+                value={AREA_PRESETS.find((a) => a.labelBn === locationLabel)?.id || ''}
+                onChange={(e) => {
+                  const found = AREA_PRESETS.find((a) => a.id === e.target.value);
+                  if (found) {
+                    setLocationLabel(found.labelBn);
+                    setCoords({ lat: found.lat, lng: found.lng });
+                  }
+                }}
+                className="mt-1 min-h-[40px] w-full rounded-xl border border-[#99F6E4] bg-white px-2.5 text-xs font-semibold text-slate-800"
+              >
+                <option value="">এলাকা বাছুন বা নিচে লিখুন</option>
+                {AREA_PRESETS.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.labelBn}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="report-location-text" className="block text-[11px] font-medium text-slate-600">
+                নির্দিষ্ট স্থান / রাস্তার নাম
+              </label>
+              <input
+                id="report-location-text"
+                type="text"
+                value={locationLabel}
+                onChange={(e) => setLocationLabel(e.target.value)}
+                placeholder="যেমন: মিরপুর-১০ গোলচত্বর"
+                className="mt-1 min-h-[40px] w-full rounded-xl border border-[#99F6E4] bg-white px-3 text-xs font-semibold text-slate-900 focus:border-[#0F766E] focus:outline-none"
+              />
+            </div>
+          </div>
         </div>
 
         {/* Camera & Bangla Voice Note triggers */}
@@ -453,8 +600,8 @@ export function ReportView({
             className="flex min-h-[78px] flex-col items-center justify-center gap-1 rounded-2xl border border-slate-200 bg-white px-3 py-3 text-center shadow-xs transition-colors hover:border-[#0F766E] hover:bg-[#F0FDFA]"
           >
             <Camera className="h-5 w-5 text-[#0F766E]" aria-hidden="true" />
-            <span className="text-sm font-bold text-slate-900">ছবি তুলুন</span>
-            <span className="text-[11px] text-slate-500">সহজ ড্র্যাগ/রিপ্লেস স্পট</span>
+            <span className="text-sm font-bold text-slate-900">ছবি তুলুন / আপলোড</span>
+            <span className="text-[11px] text-slate-500">স্থায়ীভাবে সংরক্ষিত হবে</span>
           </button>
 
           <button
@@ -473,18 +620,16 @@ export function ReportView({
               <Mic className="h-5 w-5 text-[#0F766E]" aria-hidden="true" />
             )}
             <span className="text-sm font-bold text-slate-900">
-              {isRecordingVoice
-                ? `রেকর্ডিং বন্ধ (${voiceSeconds}s)`
-                : 'বাংলা ভয়েস নোট'}
+              {isRecordingVoice ? `রেকর্ডিং বন্ধ (${voiceSeconds}s)` : 'বাংলা ভয়েস নোট'}
             </span>
             <span className="text-[11px] text-slate-500">
-              {isRecordingVoice ? 'ট্যাপ করে থামান' : 'চাপ দিয়ে বলুন'}
+              {isRecordingVoice ? 'ট্যাপ করে থামান' : 'অডিও রেকর্ড করুন'}
             </span>
           </button>
         </div>
 
         {voiceStatusBn && (
-          <div className="rounded-2xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs text-slate-700">
+          <div className="rounded-2xl border border-slate-200 bg-white px-3.5 py-3 text-xs text-slate-700">
             <p className="font-semibold text-[#0F766E]">{voiceStatusBn}</p>
             {voiceAudioUrl && (
               <audio
@@ -497,27 +642,24 @@ export function ReportView({
           </div>
         )}
 
-        {/* Bangla Description input */}
+        {/* Bangla Description */}
         <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs">
-          <label
-            htmlFor="hazard-description"
-            className="block text-xs font-medium text-slate-500"
-          >
-            সংক্ষিপ্ত বাংলা বিবরণ (ঐচ্ছিক)
+          <label htmlFor="hazard-description" className="block text-xs font-medium text-slate-500">
+            ঘটনার সংক্ষিপ্ত বিবরণ (বাংলায় লিখুন)
           </label>
           <textarea
             id="hazard-description"
             rows={2}
             value={descriptionBn}
             onChange={(e) => setDescriptionBn(e.target.value)}
-            className="mt-1 w-full resize-none bg-transparent text-sm font-medium text-slate-900 focus:outline-none"
+            placeholder="যেমন: মূল রাস্তার ডান পাশে হাঁটুপানি জমে আছে বা রাস্তায় দুর্ঘটনা ঘটেছে..."
+            className="mt-1.5 w-full resize-none bg-transparent text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none"
           />
         </div>
       </div>
 
-      {/* Right column: Live Photo Dropzone + OTP Verification + Submit + API Slot */}
-      <div className="space-y-3.5 lg:col-span-5">
-        {/* Photo Preview with drag-and-drop & replace */}
+      {/* Right column: Photo Preview + Optional SMS Verification + Submit */}
+      <div className="space-y-4 lg:col-span-5">
         <div
           onDragOver={(e) => {
             e.preventDefault();
@@ -529,7 +671,7 @@ export function ReportView({
             setIsDraggingPhoto(false);
             handleFilePicked(e.dataTransfer.files?.[0]);
           }}
-          className={`relative overflow-hidden rounded-2xl border bg-slate-100 transition-colors ${
+          className={`relative overflow-hidden rounded-3xl border bg-slate-100 transition-colors ${
             isDraggingPhoto ? 'border-[#0F766E] ring-2 ring-[#0F766E]' : 'border-slate-200'
           }`}
         >
@@ -539,6 +681,11 @@ export function ReportView({
             referrerPolicy="no-referrer"
             className="aspect-[16/10] w-full object-cover"
           />
+          {photoUploadStatusBn && (
+            <div className="bg-slate-900/80 px-3 py-1.5 text-[11px] font-semibold text-emerald-300 backdrop-blur-sm">
+              {photoUploadStatusBn}
+            </div>
+          )}
           <div className="absolute bottom-2.5 right-2.5 flex items-center gap-2">
             <button
               type="button"
@@ -567,15 +714,13 @@ export function ReportView({
           />
         </div>
 
-        {/* Section 2: Phone + One-Time OTP Verification */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs">
+        {/* SMS Receipt Phone + Optional OTP */}
+        <div className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs">
           <div className="flex items-center justify-between gap-2">
             <span className="text-sm font-bold text-slate-900">
-              ২. নম্বর যাচাই (এককালীন OTP)
+              ২. নিশ্চিতকরণ SMS নম্বর
             </span>
-            <span className="rounded-full bg-[#CCFBF1] px-2.5 py-0.5 text-[11px] font-semibold text-[#0F766E]">
-              কম API ব্যবহার
-            </span>
+            <span className="text-xs font-semibold text-[#0F766E]">রিয়েল-টাইম SMS</span>
           </div>
 
           <div className="mt-2.5 flex flex-wrap items-center gap-2">
@@ -609,7 +754,7 @@ export function ReportView({
               maxLength={6}
               value={otp}
               onChange={(e) => setOtp(e.target.value)}
-              placeholder="OTP: _ _ _ _"
+              placeholder="ঐচ্ছিক OTP"
               className="font-mono-nums min-h-[44px] w-28 rounded-xl border border-slate-200 bg-slate-50 px-3 text-center text-sm font-semibold text-slate-900"
             />
           </div>
@@ -618,13 +763,12 @@ export function ReportView({
           )}
         </div>
 
-        {/* Submit CTA */}
         <button
           type="submit"
           disabled={submitting}
           className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-[#0F766E] px-5 py-3.5 text-base font-semibold text-white shadow-sm transition-colors hover:bg-[#0D5F58] active:scale-[0.99] disabled:opacity-60"
         >
-          {submitting ? 'পাঠানো হচ্ছে...' : 'যাচাই করে রিপোর্ট পাঠান (Submit)'}
+          {submitting ? 'সংরক্ষণ হচ্ছে...' : 'রিপোর্ট সংরক্ষণ ও প্রকাশ করুন'}
         </button>
 
         {submitBanner && (
@@ -645,11 +789,6 @@ export function ReportView({
             </button>
           </div>
         )}
-
-        <ApiSlotCard
-          endpointTitle="API SLOT · POST /reports + Session OTP Verify"
-          subtitleBn="ছবি, বাংলা ভয়েস নোট, OTP যাচাই ও ব্যাকএন্ড রিপোর্ট সাবমিশন API জায়গা"
-        />
       </div>
 
       {/* Live Device Camera Modal */}

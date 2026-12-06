@@ -1,8 +1,7 @@
 import { useState } from 'react';
-import { Droplets, Search } from 'lucide-react';
+import { Droplets, Mic, Search } from 'lucide-react';
 import { confirmReportStatus } from '../services/pothsathiApi';
 import type { TrackedReport } from '../types/pothsathi';
-import { ApiSlotCard } from './ApiSlotCard';
 
 interface TrackerViewProps {
   reports: Record<string, TrackedReport>;
@@ -25,8 +24,7 @@ export function TrackerView({
   const [actionMessageBn, setActionMessageBn] = useState<string | null>(null);
   const [submittingAction, setSubmittingAction] = useState(false);
 
-  const report =
-    reports[activeReportId] ?? Object.values(reports)[0];
+  const report = reports[activeReportId] ?? Object.values(reports)[0];
 
   const handleLookup = (e: React.FormEvent) => {
     e.preventDefault();
@@ -85,7 +83,7 @@ export function TrackerView({
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
-      {/* Left column: Search + Status Summary + Citizen Confirmation + API Slot */}
+      {/* Left column: Search + Status Summary + Saved Media + Citizen Confirmation */}
       <div className="space-y-3.5 lg:col-span-5">
         <form
           onSubmit={handleLookup}
@@ -111,9 +109,8 @@ export function TrackerView({
           </button>
         </form>
 
-        {/* Quick selectable report pills */}
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-xs font-medium text-slate-500">সাম্প্রতিক:</span>
+          <span className="text-xs font-medium text-slate-500">রিপোর্ট তালিকা:</span>
           {availableIds.map((id) => (
             <button
               key={id}
@@ -134,14 +131,11 @@ export function TrackerView({
           ))}
         </div>
 
-        {/* Status Card matching Figma */}
-        <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+        <article className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
           <div className="flex items-start justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
               <Droplets className="h-4.5 w-4.5 shrink-0 text-[#0284C7]" aria-hidden="true" />
-              <h2 className="truncate text-sm font-bold text-slate-900">
-                {report.titleBn}
-              </h2>
+              <h2 className="truncate text-sm font-bold text-slate-900">{report.titleBn}</h2>
             </div>
             <span
               className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${
@@ -155,16 +149,35 @@ export function TrackerView({
               {report.statusLabelBn}
             </span>
           </div>
-          <p className="mt-2 text-xs text-slate-600">
+
+          <p className="text-xs text-slate-600">
             {report.agencyBn} · <span className="font-mono-nums font-medium">{report.slaBn}</span>
           </p>
+
+          {report.photoUrl && (
+            <div className="overflow-hidden rounded-2xl border border-slate-100 bg-slate-50">
+              <img
+                src={report.photoUrl}
+                alt={report.titleBn}
+                referrerPolicy="no-referrer"
+                className="max-h-44 w-full object-cover"
+              />
+            </div>
+          )}
+
+          {report.voiceNoteUrl && (
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5">
+              <p className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-[#0F766E]">
+                <Mic className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>সংরক্ষিত বাংলা ভয়েস নোট</span>
+              </p>
+              <audio controls src={report.voiceNoteUrl} className="h-8 w-full" />
+            </div>
+          )}
         </article>
 
-        {/* Citizen confirmation card matching Figma */}
-        <div className="rounded-2xl border border-[#CCFBF1] bg-[#F0FDFA] p-4">
-          <p className="text-sm font-bold text-slate-900">
-            রাস্তা কি এখন নিরাপদ ও ঠিক হয়েছে?
-          </p>
+        <div className="rounded-3xl border border-[#CCFBF1] bg-[#F0FDFA] p-4">
+          <p className="text-sm font-bold text-slate-900">রাস্তা কি এখন নিরাপদ ও ঠিক হয়েছে?</p>
           <div className="mt-3 grid grid-cols-2 gap-2.5">
             <button
               type="button"
@@ -192,18 +205,13 @@ export function TrackerView({
             </p>
           )}
         </div>
-
-        <ApiSlotCard
-          endpointTitle="API SLOT · GET /reports/:id & SMS Confirm"
-          subtitleBn={`"Report ${report.id} fixed" SMS আপডেট ও নিশ্চিতকরণ API জায়গা`}
-        />
       </div>
 
-      {/* Right column: 4-Step Status Timeline matching Figma */}
+      {/* Right column: 4-Step Status Timeline */}
       <div className="lg:col-span-7">
         <section
           aria-labelledby="timeline-heading"
-          className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
+          className="rounded-3xl border border-slate-200 bg-white p-5 shadow-xs"
         >
           <h3 id="timeline-heading" className="text-base font-bold text-slate-900">
             অবস্থানের ধাপ (Status Timeline)

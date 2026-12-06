@@ -1,12 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, CheckCircle2, LogOut, PhoneCall, ShieldCheck } from 'lucide-react';
-import { requestAuthOtp, verifyAuthOtp } from '../services/pothsathiApi';
+import { signInWithPopup } from 'firebase/auth';
+import { Check, CheckCircle2, LogIn, LogOut, Mail, PhoneCall, ShieldCheck, UserPlus } from 'lucide-react';
+import { auth, googleAuthProvider } from '../lib/firebase';
+import {
+  requestAuthOtp,
+  setApiAuthToken,
+  syncFirebaseProfile,
+  verifyAuthOtp,
+} from '../services/pothsathiApi';
 import type { UserSession } from '../types/pothsathi';
-import { ApiSlotCard } from './ApiSlotCard';
+
+export type AuthMode = 'signin' | 'signup';
 
 interface LoginViewProps {
   step: 1 | 2;
   onChangeStep: (step: 1 | 2) => void;
+  authMode: AuthMode;
+  onChangeAuthMode: (mode: AuthMode) => void;
   currentUser: UserSession | null;
   onLoginSuccess: (user: UserSession) => void;
   onLogout: () => void;
@@ -41,6 +51,8 @@ function formatDisplayPhone(raw: string): string {
 export function LoginView({
   step,
   onChangeStep,
+  authMode,
+  onChangeAuthMode,
   currentUser,
   onLoginSuccess,
   onLogout,
@@ -54,6 +66,7 @@ export function LoginView({
   );
   const [termsConsent, setTermsConsent] = useState(true);
   const [requestingOtp, setRequestingOtp] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [errorBn, setErrorBn] = useState<string | null>(null);
 
   // Step 2 state
@@ -65,9 +78,7 @@ export function LoginView({
   const [otpHintBn, setOtpHintBn] = useState<string | null>(null);
   const [countdownSec, setCountdownSec] = useState(42);
   const [fullName, setFullName] = useState(currentUser?.name || '');
-  const [homeWard, setHomeWard] = useState<string>(
-    currentUser?.homeArea || 'মিরপুর-১০'
-  );
+  const [homeWard, setHomeWard] = useState<string>(currentUser?.homeArea || 'মিরপুর-১০');
   const [wardAlertConsent, setWardAlertConsent] = useState(true);
   const [verifying, setVerifying] = useState(false);
   const [switchingAccount, setSwitchingAccount] = useState(false);
@@ -82,11 +93,63 @@ export function LoginView({
     return () => window.clearInterval(timer);
   }, [step, countdownSec]);
 
+  const handleSwitchMode = (mode: AuthMode) => {
+    setErrorBn(null);
+    onChangeAuthMode(mode);
+    onAnnounce(
+      mode === 'signin'
+        ? 'সাইন ইন মোড নির্বাচিত হয়েছে'
+        : 'নতুন অ্যাকাউন্ট তৈরি মোড নির্বাচিত হয়েছে'
+    );
+  };
+
+  const handleGoogleSignIn = async () => {
+    setErrorBn(null);
+    setGoogleLoading(true);
+    try {
+      const cred = await signInWithPopup(auth, googleAuthProvider);
+      const idToken = await cred.user.getIdToken();
+      setApiAuthToken(idToken);
+      const syncRes = await syncFirebaseProfile({
+        name: cred.user.displayName || undefined,
+        homeArea: homeWard,
+        wardSmsConsent: wardAlertConsent,
+      });
+
+      const sessionUser: UserSession = syncRes.ok && syncRes.user
+        ? { ...syncRes.user, token: idToken }
+        : {
+            uid: cred.user.uid,
+            email: cred.user.email || undefined,
+            phone: '',
+            name: cred.user.displayName || 'পথসাথী ব্যবহারকারী',
+            homeArea: homeWard,
+            wardSmsConsent: wardAlertConsent,
+            subscriptionStatus: 'UNREGISTERED',
+            authProvider: 'google',
+            token: idToken,
+          };
+
+      setSwitchingAccount(false);
+      onLoginSuccess(sessionUser);
+      onAnnounce(`${sessionUser.name} — Google অ্যাকাউন্টে লগইন সম্পন্ন হয়েছে`);
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/popup-closed-by-user') {
+        setErrorBn('Google সাইন ইন পপআপ বন্ধ করা হয়েছে।');
+      } else {
+        setErrorBn('Google সাইন ইন সম্পন্ন করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন বা OTP ব্যবহার করুন।');
+      }
+    } finally {
+      setGoogleLoading(false);
+    }
+  };
+
   const handleSendOtp = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setErrorBn(null);
 
-    if (!termsConsent) {
+    if (authMode === 'signup' && !termsConsent) {
       setErrorBn('অনুগ্রহ করে শর্তাবলী ও গোপনীয়তা নীতিতে সম্মতি দিন।');
       return;
     }
@@ -146,10 +209,7 @@ export function LoginView({
     }
   };
 
-  const handleOtpKeyDown = (
-    idx: number,
-    e: React.KeyboardEvent<HTMLInputElement>
-  ) => {
+  const handleOtpKeyDown = (idx: number, e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Backspace' && !otpDigits[idx] && idx > 0) {
       otpInputRefs.current[idx - 1]?.focus();
     } else if (e.key === 'ArrowLeft' && idx > 0) {
@@ -168,13 +228,19 @@ export function LoginView({
       return;
     }
 
+    if (authMode === 'signup' && fullName.trim().length < 2) {
+      setErrorBn('নতুন অ্যাকাউন্ট তৈরি করতে অনুগ্রহ করে আপনার নাম লিখুন।');
+      return;
+    }
+
     setVerifying(true);
     const res = await verifyAuthOtp({
       phone: normalizedPhone,
       otp,
+      mode: authMode,
       referenceNo,
       challengeToken,
-      name: fullName.trim() || 'পথসাথী নাগরিক',
+      name: fullName.trim(),
       homeArea: homeWard,
       wardSmsConsent: wardAlertConsent,
     });
@@ -194,60 +260,57 @@ export function LoginView({
     currentUser?.subscriptionStatus === 'REGISTERED' ||
     currentUser?.subscriptionStatus === 'TRIAL';
 
-  // Signed-in account summary card (matches image_62f2733b.png actions)
   if (currentUser && !switchingAccount) {
     return (
-      <div className="mx-auto max-w-2xl space-y-4">
+      <div className="mx-auto max-w-xl">
         <section
           aria-labelledby="account-profile-heading"
-          className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
+          className="rounded-3xl border border-slate-200/90 bg-white p-6 shadow-sm"
         >
           <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3.5">
               <div
-                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#0F766E] text-xl font-bold text-white"
+                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#0F766E] text-xl font-bold text-white shadow-xs"
                 aria-hidden="true"
               >
                 প
               </div>
               <div>
-                <h2
-                  id="account-profile-heading"
-                  className="text-lg font-bold text-slate-900"
-                >
-                  পথসাথী
+                <h2 id="account-profile-heading" className="text-lg font-bold text-slate-900">
+                  {currentUser.name}
                 </h2>
-                <p className="text-xs text-slate-500">PothSathi · বাংলা সেফটি</p>
+                <p className="text-xs text-slate-500">
+                  {currentUser.authProvider === 'google' ? 'Google অ্যাকাউন্ট' : 'OTP যাচাইকৃত অ্যাকাউন্ট'}
+                  {isPremiumUser ? ' · প্রিমিয়াম সদস্য' : ''}
+                </p>
               </div>
             </div>
-            <div className="flex flex-wrap items-center justify-end gap-1.5">
-              {isPremiumUser && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-[#FEF3C7] px-2.5 py-1 text-xs font-semibold text-[#B45309]">
-                  প্রিমিয়াম সদস্য
-                </span>
-              )}
-              <span className="inline-flex items-center gap-1 rounded-full bg-[#DCFCE7] px-3 py-1 text-xs font-semibold text-[#15803D]">
-                <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>যাচাইকৃত</span>
-              </span>
-            </div>
+            <span className="inline-flex items-center gap-1 rounded-full bg-[#DCFCE7] px-3 py-1 text-xs font-semibold text-[#15803D]">
+              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>যাচাইকৃত</span>
+            </span>
           </div>
 
-          <div className="mt-4 rounded-2xl border border-[#CCFBF1] bg-[#F0FDFA] p-4 space-y-1.5">
-            <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
-              <CheckCircle2 className="h-4 w-4 text-[#0F766E]" aria-hidden="true" />
-              <span>{currentUser.name}</span>
-            </div>
-            <p className="font-mono-nums text-xs font-semibold text-slate-700">
-              মোবাইল: +88 {formatDisplayPhone(currentUser.phone)}
-            </p>
-            <p className="text-xs text-slate-600">
+          <div className="mt-5 rounded-2xl border border-[#CCFBF1] bg-[#F0FDFA] p-4 space-y-1.5 text-xs text-slate-700">
+            {currentUser.email && (
+              <p className="flex items-center gap-2 font-medium">
+                <Mail className="h-3.5 w-3.5 text-[#0F766E]" aria-hidden="true" />
+                <span>{currentUser.email}</span>
+              </p>
+            )}
+            {currentUser.phone && (
+              <p className="font-mono-nums flex items-center gap-2 font-semibold">
+                <CheckCircle2 className="h-3.5 w-3.5 text-[#0F766E]" aria-hidden="true" />
+                <span>+88 {formatDisplayPhone(currentUser.phone)}</span>
+              </p>
+            )}
+            <p>
               হোম ওয়ার্ড: <span className="font-semibold text-[#0F766E]">{currentUser.homeArea}</span>{' '}
               · জরুরি SMS সতর্কতা: {currentUser.wardSmsConsent ? 'চালু' : 'বন্ধ'}
             </p>
           </div>
 
-          <div className="mt-4 space-y-2.5">
+          <div className="mt-5 space-y-2.5">
             <button
               type="button"
               onClick={onReturnToMap}
@@ -266,7 +329,7 @@ export function LoginView({
                 className="flex min-h-[46px] items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 transition-colors hover:bg-slate-50"
               >
                 <PhoneCall className="h-4 w-4 text-[#0F766E]" aria-hidden="true" />
-                <span>নম্বর পরিবর্তন করুন</span>
+                <span>অ্যাকাউন্ট পরিবর্তন</span>
               </button>
 
               <button
@@ -284,38 +347,30 @@ export function LoginView({
             </div>
           </div>
         </section>
-
-        <ApiSlotCard
-          endpointTitle="API SLOT · POST /auth/otp/verify"
-          subtitleBn="OTP যাচাই, নতুন ইউজার তৈরি ও লোকাল সেশন টোকেন ইস্যু করার API"
-        />
       </div>
     );
   }
 
-  // Step 1: Mobile number input (matches image_eebaf73e.png)
   if (step === 1) {
     return (
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
-        {/* Left Column: Brand Intro Card + USSD Tip */}
+      <div className="mx-auto max-w-5xl grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
+        {/* Left Column: Clean Brand Intro + Google Quick Sign-In + USSD Tip */}
         <div className="space-y-4 lg:col-span-5">
           <section
             aria-label="পথসাথী পরিচিতি"
-            className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs"
+            className="rounded-3xl border border-slate-200/90 bg-white p-5 shadow-xs"
           >
             <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-3">
                 <div
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#0F766E] text-xl font-bold text-white"
+                  className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#0F766E] text-xl font-bold text-white shadow-xs"
                   aria-hidden="true"
                 >
                   প
                 </div>
                 <div>
-                  <h2 className="text-lg font-bold leading-tight text-slate-900">
-                    পথসাথী
-                  </h2>
-                  <p className="text-xs text-slate-500">PothSathi · বাংলা সেফটি</p>
+                  <h2 className="text-lg font-bold leading-tight text-slate-900">পথসাথী</h2>
+                  <p className="text-xs text-slate-500">ঢাকা নিরাপদ যাতায়াত ও নাগরিক রিপোর্ট</p>
                 </div>
               </div>
               <button
@@ -333,38 +388,104 @@ export function LoginView({
               </button>
             </div>
 
-            <p className="mt-3 text-sm leading-relaxed text-slate-600">
-              নিরাপদ রুট খুঁজতে ও ১-ট্যাপে বিপদ রিপোর্ট করতে আপনার মোবাইল নম্বর দিন। নতুন নম্বর হলে OTP যাচাইয়ের মাধ্যমেই অ্যাকাউন্ট তৈরি হবে।
+            <p className="mt-3.5 text-sm leading-relaxed text-slate-600">
+              লাইভ বিপদ ম্যাপ, এক-ট্যাপে ছবি ও ভয়েস রিপোর্ট, এবং নিরাপদ রুট পেতে আপনার অ্যাকাউন্টে প্রবেশ করুন।
             </p>
+
+            {/* Primary Google Auth Button */}
+            <button
+              type="button"
+              onClick={handleGoogleSignIn}
+              disabled={googleLoading}
+              className="mt-4 flex min-h-[48px] w-full items-center justify-center gap-2.5 rounded-2xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-800 shadow-xs transition-colors hover:bg-slate-50 disabled:opacity-60"
+            >
+              <svg className="h-5 w-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  fill="#4285F4"
+                  d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
+                />
+                <path
+                  fill="#34A853"
+                  d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"
+                />
+                <path
+                  fill="#FBBC05"
+                  d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"
+                />
+                <path
+                  fill="#EA4335"
+                  d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"
+                />
+              </svg>
+              <span>
+                {googleLoading
+                  ? 'Google সংযোগ হচ্ছে...'
+                  : 'Google দিয়ে সাইন ইন / অ্যাকাউন্ট তৈরি'}
+              </span>
+            </button>
           </section>
 
-          {/* Feature phone USSD card */}
           <section
             aria-labelledby="login-ussd-heading"
-            className="rounded-2xl border border-[#99F6E4] bg-[#F0FDFA] p-4"
+            className="rounded-3xl border border-[#99F6E4] bg-[#F0FDFA] p-4"
           >
             <h3 id="login-ussd-heading" className="text-sm font-bold text-[#0F766E]">
-              বাটন ফোন ব্যবহারকারী? ডায়াল করুন *XXX# (USSD)
+              বাটন ফোন ব্যবহারকারী? ডায়াল করুন *770# (USSD)
             </h3>
             <p className="mt-1 text-xs leading-relaxed text-slate-700">
-              অথবা SMS পাঠান: <span className="font-mono-nums font-semibold">JOIN &lt;area&gt;</span> — ইন্টারনেট ছাড়াই অ্যাকাউন্ট ও সতর্কতা চালু করুন
+              ইন্টারনেট ছাড়াই <span className="font-mono-nums font-semibold">JOIN &lt;area&gt;</span> SMS পাঠিয়ে জরুরি সতর্কতা চালু করতে পারবেন।
             </p>
           </section>
         </div>
 
-        {/* Right Column: Step 1 Phone OTP Form + API Slot */}
+        {/* Right Column: Segmented Sign In / Create Account + Mobile OTP */}
         <div className="space-y-4 lg:col-span-7">
+          <div
+            role="tablist"
+            aria-label="সাইন ইন বা নতুন অ্যাকাউন্ট নির্বাচন"
+            className="grid grid-cols-2 gap-1.5 rounded-2xl border border-slate-200 bg-slate-100 p-1"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={authMode === 'signin'}
+              onClick={() => handleSwitchMode('signin')}
+              className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-bold transition-all sm:text-sm ${
+                authMode === 'signin'
+                  ? 'bg-white text-[#0F766E] shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <LogIn className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>সাইন ইন (Sign In)</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={authMode === 'signup'}
+              onClick={() => handleSwitchMode('signup')}
+              className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-bold transition-all sm:text-sm ${
+                authMode === 'signup'
+                  ? 'bg-white text-[#0F766E] shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <UserPlus className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>নতুন অ্যাকাউন্ট তৈরি</span>
+            </button>
+          </div>
+
           <form
             onSubmit={handleSendOtp}
-            className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5"
+            className="rounded-3xl border border-slate-200/90 bg-white p-5 shadow-xs sm:p-6"
           >
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-base font-bold text-slate-900">
-                ১. মোবাইল নম্বর যাচাই
+                {authMode === 'signin'
+                  ? 'মোবাইল নম্বর ও SMS OTP দিয়ে সাইন ইন'
+                  : 'মোবাইল নম্বর যাচাই করে নতুন অ্যাকাউন্ট'}
               </h3>
-              <span className="shrink-0 rounded-full bg-[#CCFBF1] px-3 py-1 text-xs font-semibold text-[#0F766E]">
-                SMS OTP লগইন
-              </span>
+              <span className="shrink-0 text-xs font-semibold text-[#0F766E]">SMS OTP</span>
             </div>
 
             <label
@@ -375,19 +496,12 @@ export function LoginView({
             </label>
 
             <div className="mt-2 flex min-h-[52px] items-center rounded-2xl border-2 border-[#0F766E] bg-white px-3 transition-shadow focus-within:ring-2 focus-within:ring-[#CCFBF1]">
-              {/* Bangladesh Flag + +88 prefix */}
               <div className="flex shrink-0 items-center gap-2 pr-3 border-r border-slate-200">
-                <svg
-                  viewBox="0 0 24 24"
-                  className="h-5 w-5 shrink-0 rounded-full"
-                  aria-hidden="true"
-                >
+                <svg viewBox="0 0 24 24" className="h-5 w-5 shrink-0 rounded-full" aria-hidden="true">
                   <circle cx="12" cy="12" r="12" fill="#006A4E" />
                   <circle cx="11" cy="12" r="5.2" fill="#F42A41" />
                 </svg>
-                <span className="font-mono-nums text-sm font-bold text-slate-800">
-                  +88
-                </span>
+                <span className="font-mono-nums text-sm font-bold text-slate-800">+88</span>
               </div>
 
               <input
@@ -406,18 +520,23 @@ export function LoginView({
               সাপোর্টেড: 019 · 017 · 018 · 016 · 015 · 013 · 014
             </p>
 
-            {/* Consent checkbox */}
-            <label className="mt-3.5 flex cursor-pointer items-start gap-2.5 text-xs leading-relaxed text-slate-600">
-              <input
-                type="checkbox"
-                checked={termsConsent}
-                onChange={(e) => setTermsConsent(e.target.checked)}
-                className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 accent-[#0F766E]"
-              />
-              <span>
-                শর্তাবলী ও গোপনীয়তা নীতিতে সম্মতি দিচ্ছি — অ্যাকাউন্ট তৈরি ও লগইনের জন্য এককালীন OTP SMS পাঠানো হবে (ফ্রি)।
-              </span>
-            </label>
+            {authMode === 'signup' ? (
+              <label className="mt-3.5 flex cursor-pointer items-start gap-2.5 text-xs leading-relaxed text-slate-600">
+                <input
+                  type="checkbox"
+                  checked={termsConsent}
+                  onChange={(e) => setTermsConsent(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 accent-[#0F766E]"
+                />
+                <span>
+                  শর্তাবলী ও গোপনীয়তা নীতিতে সম্মতি দিচ্ছি — নতুন অ্যাকাউন্ট তৈরির জন্য এককালীন OTP SMS পাঠানো হবে।
+                </span>
+              </label>
+            ) : (
+              <p className="mt-3 text-xs text-slate-500">
+                নিবন্ধিত নম্বর হলে পরের ধাপে শুধু OTP কোড দিলেই সাইন ইন সম্পন্ন হবে।
+              </p>
+            )}
 
             {errorBn && (
               <p
@@ -433,29 +552,37 @@ export function LoginView({
               disabled={requestingOtp}
               className="mt-4 flex min-h-[50px] w-full items-center justify-center rounded-2xl bg-[#0F766E] px-5 py-3 text-base font-bold text-white shadow-xs transition-colors hover:bg-[#0D5F58] active:scale-[0.99] disabled:opacity-60"
             >
-              {requestingOtp ? 'OTP পাঠানো হচ্ছে...' : 'OTP পাঠান (Send OTP)'}
+              {requestingOtp
+                ? 'OTP পাঠানো হচ্ছে...'
+                : authMode === 'signin'
+                  ? 'সাইন ইন OTP পাঠান'
+                  : 'অ্যাকাউন্টের জন্য OTP পাঠান'}
             </button>
-          </form>
 
-          <ApiSlotCard
-            endpointTitle="API SLOT · POST /auth/otp/request"
-            subtitleBn="মোবাইল নম্বরে এককালীন OTP SMS পাঠানোর ব্যাকএন্ড API (Applink OTP)"
-          />
+            <div className="mt-3 text-center">
+              <button
+                type="button"
+                onClick={() => handleSwitchMode(authMode === 'signin' ? 'signup' : 'signin')}
+                className="text-xs font-semibold text-[#0F766E] hover:underline"
+              >
+                {authMode === 'signin'
+                  ? 'নতুন ব্যবহারকারী? এখানে নতুন অ্যাকাউন্ট তৈরি করুন →'
+                  : 'আগেই অ্যাকাউন্ট আছে? সাইন ইন করুন →'}
+              </button>
+            </div>
+          </form>
         </div>
       </div>
     );
   }
 
-  // Step 2: 4-Digit OTP + New Account Info (matches image_a20739d6.png)
   return (
     <form
       onSubmit={handleVerifyAndCreate}
-      className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start"
+      className="mx-auto max-w-4xl grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start"
     >
-      {/* Left Column: Sent Confirmation + OTP 4-Box Input */}
       <div className="space-y-4 lg:col-span-6">
-        {/* Top mint sent confirmation banner */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#99F6E4] bg-[#F0FDFA] p-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#99F6E4] bg-[#F0FDFA] p-4">
           <div>
             <p className="text-xs font-medium text-[#0F766E]">
               {toBanglaDigits(String(otpLength))}-ডিজিটের OTP পাঠানো হয়েছে
@@ -476,18 +603,15 @@ export function LoginView({
           </button>
         </div>
 
-        {/* Section 2: OTP Input Boxes */}
         <section
           aria-labelledby="otp-code-heading"
-          className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs"
+          className="rounded-3xl border border-slate-200 bg-white p-5 shadow-xs"
         >
           <div className="flex items-center justify-between gap-2">
             <h2 id="otp-code-heading" className="text-sm font-bold text-slate-900">
               ২. OTP কোড লিখুন
             </h2>
-            <span className="rounded-full bg-[#CCFBF1] px-2.5 py-0.5 text-xs font-semibold text-[#0F766E]">
-              SMS কোড
-            </span>
+            <span className="text-xs font-semibold text-[#0F766E]">SMS কোড</span>
           </div>
 
           <div
@@ -521,7 +645,7 @@ export function LoginView({
           </div>
 
           {otpHintBn && (
-            <p className="mt-2.5 rounded-xl bg-[#F0FDFA] px-3 py-1.5 text-xs font-semibold text-[#0F766E]">
+            <p className="mt-3 rounded-xl bg-[#F0FDFA] px-3 py-2 text-xs font-semibold text-[#0F766E]">
               {otpHintBn}
             </p>
           )}
@@ -546,65 +670,81 @@ export function LoginView({
         </section>
       </div>
 
-      {/* Right Column: Section 3 New Account Info + Verify CTA + API Slot */}
       <div className="space-y-4 lg:col-span-6">
-        <section
-          aria-labelledby="new-account-heading"
-          className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs"
-        >
-          <h2 id="new-account-heading" className="text-sm font-bold text-slate-900">
-            ৩. নতুন অ্যাকাউন্ট তথ্য (প্রথমবার)
-          </h2>
+        {authMode === 'signup' ? (
+          <section
+            aria-labelledby="new-account-heading"
+            className="rounded-3xl border border-slate-200 bg-white p-5 shadow-xs"
+          >
+            <h2 id="new-account-heading" className="text-sm font-bold text-slate-900">
+              ৩. নতুন অ্যাকাউন্ট তথ্য
+            </h2>
 
-          <label htmlFor="account-name-input" className="sr-only">
-            আপনার নাম
-          </label>
-          <input
-            id="account-name-input"
-            type="text"
-            value={fullName}
-            onChange={(e) => setFullName(e.target.value)}
-            placeholder="আপনার নাম (যেমন: মুসাব্বির হোসেন)"
-            className="mt-3 min-h-[46px] w-full rounded-xl border border-slate-200 bg-slate-100/80 px-3.5 text-sm font-medium text-slate-900 placeholder:text-slate-500 focus:border-[#0F766E] focus:bg-white focus:outline-none"
-          />
-
-          <p className="mt-3.5 text-xs font-medium text-slate-600">
-            প্রিয় এলাকা / হোম ওয়ার্ড
-          </p>
-          <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="হোম ওয়ার্ড নির্বাচন">
-            {HOME_WARDS.map((ward) => {
-              const selected = homeWard === ward;
-              return (
-                <button
-                  key={ward}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => setHomeWard(ward)}
-                  className={`inline-flex min-h-[36px] items-center gap-1 rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${
-                    selected
-                      ? 'border-[#0F766E] bg-[#CCFBF1] text-[#0F766E]'
-                      : 'border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200/70'
-                  }`}
-                >
-                  {selected && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
-                  <span>{ward}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          <label className="mt-3.5 flex cursor-pointer items-start gap-2.5 text-xs leading-relaxed text-slate-600">
+            <label htmlFor="account-name-input" className="sr-only">
+              আপনার নাম
+            </label>
             <input
-              type="checkbox"
-              checked={wardAlertConsent}
-              onChange={(e) => setWardAlertConsent(e.target.checked)}
-              className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 accent-[#0F766E]"
+              id="account-name-input"
+              type="text"
+              value={fullName}
+              onChange={(e) => setFullName(e.target.value)}
+              placeholder="আপনার নাম (যেমন: মুসাব্বির হোসেন)"
+              className="mt-3 min-h-[46px] w-full rounded-xl border border-slate-200 bg-slate-100/80 px-3.5 text-sm font-medium text-slate-900 placeholder:text-slate-500 focus:border-[#0F766E] focus:bg-white focus:outline-none"
             />
-            <span>
-              আমার এলাকায় বিপদ ও জলাবদ্ধতার ফ্রি জরুরি SMS সতর্কতা পেতে সম্মতি দিচ্ছি
-            </span>
-          </label>
-        </section>
+
+            <p className="mt-3.5 text-xs font-medium text-slate-600">প্রিয় এলাকা / হোম ওয়ার্ড</p>
+            <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="হোম ওয়ার্ড নির্বাচন">
+              {HOME_WARDS.map((ward) => {
+                const selected = homeWard === ward;
+                return (
+                  <button
+                    key={ward}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => setHomeWard(ward)}
+                    className={`inline-flex min-h-[36px] items-center gap-1 rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${
+                      selected
+                        ? 'border-[#0F766E] bg-[#CCFBF1] text-[#0F766E]'
+                        : 'border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200/70'
+                    }`}
+                  >
+                    {selected && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
+                    <span>{ward}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <label className="mt-3.5 flex cursor-pointer items-start gap-2.5 text-xs leading-relaxed text-slate-600">
+              <input
+                type="checkbox"
+                checked={wardAlertConsent}
+                onChange={(e) => setWardAlertConsent(e.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 accent-[#0F766E]"
+              />
+              <span>আমার এলাকায় বিপদ ও জলাবদ্ধতার ফ্রি জরুরি SMS সতর্কতা পেতে সম্মতি দিচ্ছি</span>
+            </label>
+          </section>
+        ) : (
+          <section
+            aria-labelledby="signin-confirm-heading"
+            className="rounded-3xl border border-[#CCFBF1] bg-[#F0FDFA] p-5 shadow-xs"
+          >
+            <h2 id="signin-confirm-heading" className="text-sm font-bold text-[#0F766E]">
+              সাইন ইন নিশ্চিতকরণ
+            </h2>
+            <p className="mt-1.5 text-xs leading-relaxed text-slate-700">
+              OTP যাচাই সম্পন্ন হলেই আপনার সংরক্ষিত প্রোফাইল, রিপোর্ট এবং নিরাপদ রুট ড্যাশবোর্ড খুলে যাবে।
+            </p>
+            <button
+              type="button"
+              onClick={() => handleSwitchMode('signup')}
+              className="mt-2.5 text-xs font-semibold text-[#0F766E] underline hover:text-[#0D5F58]"
+            >
+              নাম ও হোম ওয়ার্ড যুক্ত করতে চান? নতুন অ্যাকাউন্ট মোডে যান →
+            </button>
+          </section>
+        )}
 
         {errorBn && (
           <p
@@ -620,13 +760,12 @@ export function LoginView({
           disabled={verifying}
           className="flex min-h-[52px] w-full items-center justify-center rounded-2xl bg-[#0F766E] px-5 py-3.5 text-base font-bold text-white shadow-sm transition-colors hover:bg-[#0D5F58] active:scale-[0.99] disabled:opacity-60"
         >
-          {verifying ? 'যাচাই হচ্ছে...' : 'যাচাই করে অ্যাকাউন্ট তৈরি করুন'}
+          {verifying
+            ? 'যাচাই হচ্ছে...'
+            : authMode === 'signin'
+              ? 'যাচাই করে সাইন ইন করুন'
+              : 'যাচাই করে অ্যাকাউন্ট তৈরি করুন'}
         </button>
-
-        <ApiSlotCard
-          endpointTitle="API SLOT · POST /auth/otp/verify"
-          subtitleBn="OTP যাচাই, নতুন ইউজার তৈরি ও লোকাল সেশন টোকেন ইস্যু করার API"
-        />
       </div>
     </form>
   );

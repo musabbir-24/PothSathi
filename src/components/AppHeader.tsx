@@ -10,11 +10,13 @@ import {
 } from 'lucide-react';
 import { AREA_PRESETS } from '../data/initialData';
 import type { AppTab, TrackAlertsSubTab, UserSession } from '../types/pothsathi';
+import type { AuthMode } from './LoginView';
 
 interface AppHeaderProps {
   activeTab: AppTab;
   trackSubTab: TrackAlertsSubTab;
   loginStep: 1 | 2;
+  authMode?: AuthMode;
   selectedAreaId: string;
   onSelectArea: (areaId: string) => void;
   onBackToMap: () => void;
@@ -30,6 +32,7 @@ export function AppHeader({
   activeTab,
   trackSubTab,
   loginStep,
+  authMode = 'signin',
   selectedAreaId,
   onSelectArea,
   onBackToMap,
@@ -51,14 +54,20 @@ export function AppHeader({
   ];
 
   const getSubViewMeta = (): { titleBn: string; badgeText: string } => {
-    if (activeTab === 'login') {
+    if (activeTab === 'login' || !currentUser) {
       if (currentUser) {
         return { titleBn: 'লগইন ও অ্যাকাউন্ট', badgeText: 'OTP লগইন' };
       }
       if (loginStep === 2) {
-        return { titleBn: 'OTP যাচাই ও অ্যাকাউন্ট', badgeText: 'ধাপ ২ / ২' };
+        return {
+          titleBn: authMode === 'signin' ? 'OTP যাচাই (সাইন ইন)' : 'OTP যাচাই ও অ্যাকাউন্ট',
+          badgeText: 'ধাপ ২ / ২',
+        };
       }
-      return { titleBn: 'লগইন ও অ্যাকাউন্ট তৈরি', badgeText: 'ধাপ ১ / ২' };
+      return {
+        titleBn: authMode === 'signin' ? 'সাইন ইন' : 'নতুন অ্যাকাউন্ট তৈরি',
+        badgeText: 'ধাপ ১ / ২',
+      };
     }
     if (activeTab === 'report') {
       return { titleBn: 'বিপদ রিপোর্ট করুন', badgeText: '১-ট্যাপ MVP' };
@@ -73,11 +82,14 @@ export function AppHeader({
   };
 
   const subMeta = getSubViewMeta();
+  const showMapHeader = Boolean(currentUser) && activeTab === 'map';
+  const showBackButton =
+    Boolean(currentUser) || (activeTab === 'login' && loginStep === 2);
 
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200/90 bg-white/95 backdrop-blur-md">
       <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-4 py-2.5 sm:px-6">
-        {activeTab === 'map' ? (
+        {showMapHeader ? (
           <div className="flex min-w-0 items-center gap-2.5">
             <div
               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#0F766E] text-lg font-bold text-white shadow-sm"
@@ -95,22 +107,29 @@ export function AppHeader({
             </div>
           </div>
         ) : (
-          <div className="flex min-w-0 items-center gap-2">
-            <button
-              type="button"
-              onClick={activeTab === 'login' ? onBackFromLogin : onBackToMap}
-              aria-label={
-                activeTab === 'login' && loginStep === 2
-                  ? 'আগের ধাপে ফিরে যান'
-                  : 'ম্যাপে ফিরে যান'
-              }
-              className={`flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl text-slate-700 transition-colors hover:bg-slate-100 active:scale-95 ${
-                activeTab === 'login' ? '' : 'md:hidden'
-              }`}
+          <div className="flex min-w-0 items-center gap-2.5">
+            {showBackButton && (
+              <button
+                type="button"
+                onClick={activeTab === 'login' ? onBackFromLogin : onBackToMap}
+                aria-label={
+                  activeTab === 'login' && loginStep === 2
+                    ? 'আগের ধাপে ফিরে যান'
+                    : 'ম্যাপে ফিরে যান'
+                }
+                className={`flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl text-slate-700 transition-colors hover:bg-slate-100 active:scale-95 ${
+                  activeTab === 'login' ? '' : 'md:hidden'
+                }`}
+              >
+                <ArrowLeft className="h-5 w-5" aria-hidden="true" />
+              </button>
+            )}
+            <div
+              className={`${
+                showBackButton ? 'hidden md:flex' : 'flex'
+              } h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#0F766E] text-base font-bold text-white`}
+              aria-hidden="true"
             >
-              <ArrowLeft className="h-5 w-5" aria-hidden="true" />
-            </button>
-            <div className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#0F766E] text-base font-bold text-white md:flex">
               প
             </div>
             <h1 className="truncate text-lg font-bold text-slate-900">
@@ -119,41 +138,43 @@ export function AppHeader({
           </div>
         )}
 
-        {/* Desktop horizontal navigation */}
-        <nav
-          aria-label="প্রধান নেভিগেশন"
-          className="hidden items-center gap-1.5 md:flex"
-        >
-          {desktopTabs.map((tab) => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => onSelectTab(tab.id)}
-                aria-current={isActive ? 'page' : undefined}
-                className={`flex min-h-[40px] items-center gap-2 whitespace-nowrap rounded-xl px-3.5 py-2 text-sm font-semibold transition-colors ${
-                  isActive
-                    ? 'bg-[#CCFBF1] text-[#0F766E]'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                }`}
-              >
-                <Icon
-                  className={`h-4 w-4 ${
-                    tab.id === 'report' && !isActive ? 'text-[#DC2626]' : ''
+        {/* Desktop horizontal navigation (authenticated users only) */}
+        {currentUser && (
+          <nav
+            aria-label="প্রধান নেভিগেশন"
+            className="hidden items-center gap-1.5 md:flex"
+          >
+            {desktopTabs.map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => onSelectTab(tab.id)}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`flex min-h-[40px] items-center gap-2 whitespace-nowrap rounded-xl px-3.5 py-2 text-sm font-semibold transition-colors ${
+                    isActive
+                      ? 'bg-[#CCFBF1] text-[#0F766E]'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                   }`}
-                  aria-hidden="true"
-                />
-                <span>{tab.labelBn}</span>
-              </button>
-            );
-          })}
-        </nav>
+                >
+                  <Icon
+                    className={`h-4 w-4 ${
+                      tab.id === 'report' && !isActive ? 'text-[#DC2626]' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span>{tab.labelBn}</span>
+                </button>
+              );
+            })}
+          </nav>
+        )}
 
         {/* Right utilities */}
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-          {activeTab === 'map' ? (
+          {showMapHeader ? (
             <div className="relative">
               <label htmlFor="area-select" className="sr-only">
                 এলাকা নির্বাচন করুন

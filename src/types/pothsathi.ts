@@ -10,23 +10,38 @@ export type SubscriptionStatus =
   | 'TEMPORARY_BLOCKED';
 
 export interface UserSession {
+  uid?: string;
+  email?: string;
   phone: string;
   name: string;
   homeArea: string;
   wardSmsConsent: boolean;
   subscriptionStatus?: SubscriptionStatus;
+  authProvider?: 'google' | 'otp';
   token: string;
 }
 
 export type HazardCategory =
-  | 'broken_footpath'
+  | 'fire'
+  | 'road_accident'
+  | 'movement_protest'
+  | 'police_blockade'
   | 'open_manhole'
   | 'waterlogging'
+  | 'broken_footpath'
   | 'broken_light'
   | 'encroachment'
-  | 'unsafe_crossing';
+  | 'unsafe_crossing'
+  | 'fallen_tree'
+  | 'gas_power_hazard';
 
-export type MapLayerKey = 'hazard' | 'waterlogging' | 'aqi' | 'light';
+export type MapLayerKey =
+  | 'hazard'
+  | 'waterlogging'
+  | 'aqi'
+  | 'light'
+  | 'emergency'
+  | 'traffic';
 
 export type SeverityLevel = 'high' | 'medium' | 'low';
 
@@ -46,8 +61,12 @@ export interface HazardPin {
   confirmations: number;
   descriptionBn?: string;
   photoUrl?: string;
+  photoMediaId?: string;
   voiceNoteAttached?: boolean;
+  voiceNoteUrl?: string;
+  voiceMediaId?: string;
   channel?: 'web' | 'ussd' | 'sms';
+  distanceMeters?: number;
 }
 
 export interface SensorTelemetry {
@@ -77,7 +96,15 @@ export interface TrackedReport {
   slaBn: string;
   lat: number;
   lng: number;
+  photoUrl?: string;
+  voiceNoteUrl?: string;
   timeline: TimelineStep[];
+}
+
+export interface RoutePoint {
+  labelBn: string;
+  lat: number;
+  lng: number;
 }
 
 export interface SafeRouteOption {
@@ -92,6 +119,20 @@ export interface SafeRouteOption {
   accessibilityNoteBn: string;
   travelMode: 'TRANSIT' | 'BICYCLING' | 'WALKING';
   waypoints: Array<{ lat: number; lng: number }>;
+}
+
+export interface SavedCustomRoute {
+  id: number;
+  nameBn: string;
+  originLabel: string;
+  originLat: number;
+  originLng: number;
+  destLabel: string;
+  destLat: number;
+  destLng: number;
+  travelMode: 'TRANSIT' | 'BICYCLING' | 'WALKING';
+  waypoints: Array<{ lat: number; lng: number }>;
+  createdAt?: string;
 }
 
 export interface MediaSessionResponse {

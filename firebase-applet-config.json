@@ -1,11 +1,9 @@
 {
-  "projectId": "spartan-bulwark-8g33w",
-  "appId": "1:486173907424:web:4747f1f1bfd7052f0a3385",
-  "apiKey": "AIzaSyB6x6sxCXW8p2rFVQWcQ13pYe1gEenLnnQ",
-  "authDomain": "spartan-bulwark-8g33w.firebaseapp.com",
-  "storageBucket": "spartan-bulwark-8g33w.firebasestorage.app",
-  "messagingSenderId": "486173907424",
-  "measurementId": "",
-  "oAuthClientId": "486173907424-9l79qe7le6q51f84nfh0pi40gcfmcnlu.apps.googleusercontent.com",
-  "recaptchaSiteKey": ""
+  apiKey: "AIzaSyB__FCJnxdznzcnN9G6CdTRSDShvnq7VPw",
+  authDomain: "pothsathi-e6ceb.firebaseapp.com",
+  projectId: "pothsathi-e6ceb",
+  storageBucket: "pothsathi-e6ceb.firebasestorage.app",
+  messagingSenderId: "1020705488617",
+  appId: "1:1020705488617:web:2c4be034b9b21c62b07a78",
+  measurementId: "G-ZV581ZNM5F"
 }
